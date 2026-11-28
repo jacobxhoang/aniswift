@@ -3,19 +3,19 @@
 ## Users
 
 One person tracking what he watches and reads, on his own iPhone and iPad, in short sessions: check what aired, move
-an episode, look up a title. Who they are in full is in `PRODUCT.md`.
+an episode, look up a title. Who they are in full is in `docs/PRODUCT.md`.
 
 ## Product
 
 A native SwiftUI client for iOS 17 and later that reads the catalog and writes to MyAnimeList with no backend of its
-own. The capability and constraint record is in `PRODUCT.md`; the visual world is in `DESIGN.md`.
+own. The capability and constraint record is in `docs/PRODUCT.md`; the visual world is in `docs/DESIGN.md`.
 
 ## Constraints
 
 No backend, database or account of its own. MyAnimeList is the account and the only write target, and the AniList copy
 is one-way and permanent. The catalog is Tenrai first and Jikan Edge second. The app draws in a dark ledger and a light one, with the same drawing rules in both. Client IDs are build-time only. The
 appearance is dark only. `project.pbxproj` is never edited by hand, so a new Swift type goes into an existing file.
-The reasons for each are in `PRODUCT.md`.
+The reasons for each are in `docs/PRODUCT.md`.
 
 ## Ethical stance
 

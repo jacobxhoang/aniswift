@@ -1,7 +1,7 @@
 # Aniswift interface
 
 The app's own reference for what it looks like, so a change can be checked against a stated decision instead
-of a guess. It covers the app UI only; `ARCHITECTURE.md` covers structure, providers and caching.
+of a guess. It covers the app UI only; `docs/ARCHITECTURE.md` covers structure, providers and caching.
 
 **Mode:** Operate. The reader is completing a task — finding a title, moving an episode, reading a synopsis —
 so precision and consistency outrank expression, and the brand lives in exact details rather than in effects.

@@ -58,13 +58,13 @@ Confirmed constraints:
 - `project.pbxproj` is never edited by hand and the project is not file-system-synchronised, so a new Swift type goes
   into an existing file.
 - The app draws in two appearances: a dark ledger and a light one, with the same tokens and rules in both, and
-  Settings → Appearance chooses System, Light or Dark. The visual world and its tokens are recorded in `DESIGN.md`.
+  Settings → Appearance chooses System, Light or Dark. The visual world and its tokens are recorded in `docs/DESIGN.md`.
 - Distribution beyond the owner's own devices is not planned, so no store listing, rating prompt or marketing surface is
   in scope.
 
 ## Brand Commitments
 
-- The name is Aniswift, and the ledger idea behind the interface is settled. `DESIGN.md` holds the world, the tokens and
+- The name is Aniswift, and the ledger idea behind the interface is settled. `docs/DESIGN.md` holds the world, the tokens and
   the rules; future work keeps them rather than replacing them.
 - The app is a tool, not a showcase: no marketing copy, no testimonials and no onboarding, because its reader already
   knows what it is for.
@@ -74,9 +74,9 @@ Confirmed constraints:
 ## Evidence on Hand
 
 - Working source: `ios/Aniswift/` for the app and `ios/AniswiftTests/` for six Swift Testing suites.
-- `ARCHITECTURE.md` records structure, providers, caching and risks; `DESIGN.md` records the interface. Both are kept
+- `docs/ARCHITECTURE.md` records structure, providers, caching and risks; `docs/DESIGN.md` records the interface. Both are kept
   accurate with every change.
-- Live provider behaviour is documented in `ARCHITECTURE.md` section 13, from read-only calls to each service.
+- Live provider behaviour is documented in `docs/ARCHITECTURE.md` section 13, from read-only calls to each service.
 - Release artifacts exist as the nightly and tagged GitHub releases, both unsigned device builds.
 
 Absent, and not to be invented: testimonials, customer quotes, benchmarks, pricing, download or user counts, and any

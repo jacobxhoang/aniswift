@@ -30,13 +30,13 @@
 - Decided by: the designer, in answer to the init interview
 - Why: posters glow against the black, and a light appearance would need its own contrast pass on every token
 - Rejected: following the system appearance, and shipping both appearances from one token set
-- Rests on: `PRODUCT.md` (constraints) and `DESIGN.md` (the world and its tokens)
+- Rests on: `docs/PRODUCT.md` (constraints) and `docs/DESIGN.md` (the world and its tokens)
 
 ## 2026-11-26 · The AniList copy is stated in Settings
-- Decided by: the designer's record in `PRODUCT.md`, applied in the interface by an agent default
+- Decided by: the designer's record in `docs/PRODUCT.md`, applied in the interface by an agent default
 - Why: a reader editing a score could not know a second account had changed, and the mirror is permanent
 - Rejected: a separate About page for it, which the reader would have to find
-- Rests on: transparent consequences, and the one-way mirror in `PRODUCT.md`
+- Rests on: transparent consequences, and the one-way mirror in `docs/PRODUCT.md`
 
 ## 2026-11-26 · The shared models use Observation, not `ObservableObject`
 - Decided by: agent default while the designer has not answered
@@ -75,7 +75,7 @@
 - Why: the ledger's rules are colour-agnostic — one hairline, one corner, one accent — so the world carries in a
   white canvas with ink instead of white, and a reader in daylight is not handed a dark room
 - Rejected: keeping the dark-only build and offering a "dim" variant of it
-- Overturns: the 2026-11-26 decision that the appearance stays dark only. `PRODUCT.md` and `DESIGN.md` are updated
+- Overturns: the 2026-11-26 decision that the appearance stays dark only. `docs/PRODUCT.md` and `docs/DESIGN.md` are updated
   in the same change, and System is the default so the device decides until the reader chooses
 
 
