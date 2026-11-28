@@ -1110,9 +1110,11 @@ enum InAppBrowser {
 /// and status the way AniList holds them, with a Sync to bring them over again.
 struct AniListListsScreen: View {
     let client: AniListClient
+    @Environment(Store.self) private var store
     @AppStorage(SettingKey.titleLanguage) private var titleLanguage = TitleLanguage.english.rawValue
     /// A row's thumbnail follows Dynamic Type with its labels.
     @ScaledMetric(relativeTo: .subheadline) private var thumbnailWidth: CGFloat = 52
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         ScrollView {
@@ -1145,7 +1147,7 @@ struct AniListListsScreen: View {
         }
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle("AniList")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .large)
         .refreshable { await client.sync(refresh: true) }
         .task { await client.sync() }
     }
@@ -1180,7 +1182,7 @@ struct AniListListsScreen: View {
     }
 
     private func row(_ entry: AniListEntry) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        let view = HStack(alignment: .top, spacing: 10) {
             Art(url: entry.image, symbol: entry.kind == .anime ? "film" : "book")
                 .frame(width: thumbnailWidth, height: thumbnailWidth * 1.4)
                 .clipShape(.rect(cornerRadius: LedgerLayout.rowRadius))
@@ -1189,7 +1191,11 @@ struct AniListListsScreen: View {
                 Text(entry.displayName(for: titleLanguage))
                     .font(.subheadline)
                     .lineLimit(2)
-                let details = [entry.progressLabel, entry.scoreLabel].compactMap { $0 }
+                let details = [
+                    entry.progressLabel,
+                    entry.score > 0
+                        ? Optional((entry.score / 10).ledgerDecimal(0...1)).map { "\($0)/10" } : nil,
+                ].compactMap { $0 }
                 if !details.isEmpty {
                     Text(details.joined(separator: " · "))
                         .font(.caption)
@@ -1201,6 +1207,22 @@ struct AniListListsScreen: View {
         }
         .padding(.vertical, 5)
         .accessibilityElement(children: .combine)
+        return Group {
+            // The mirror is read-only. Opening a row asks the catalog for the
+            // details and shows them through the store's failure surface if the
+            // title is not there; nothing here writes back to AniList.
+            if let malID = entry.malID, malID > 0 {
+                NavigationLink(value: Title(
+                    malID: malID, kind: entry.kind,
+                    name: entry.displayName(for: titleLanguage), image: entry.image
+                )) {
+                    view
+                }
+                .buttonStyle(LedgerTileButtonStyle())
+            } else {
+                view
+            }
+        }
     }
 
     /// AniList's own order of priorities, so a group keeps its place.

@@ -158,6 +158,9 @@ struct AniswiftWidgetEntry: TimelineEntry {
     /// The next episode of each anime row, as AniList published it, when the
     /// provider could read it.
     var airing: [String: WidgetAiring] = [:]
+    /// The row the last **+1** could not add, when the intent was refused: the
+    /// card says so rather than leaving a count that did not move.
+    var refused: String?
 }
 
 struct AniswiftWidgetProvider: TimelineProvider {
@@ -196,7 +199,7 @@ struct AniswiftWidgetProvider: TimelineProvider {
         async let airingData = schedule(for: drawn)
         return AniswiftWidgetEntry(
             date: Date(), kind: kind, rows: drawn, posters: await posterData,
-            airing: await airingData)
+            airing: await airingData, refused: snapshot?.failedWrite?.name)
     }
 
     /// Three posters at most, fetched together with a short timeout so a slow
@@ -308,6 +311,17 @@ private struct ScheduleAnswer: Decodable {
 
 // MARK: - The widget
 
+/// The address a card opens when the tap lands outside its rows: on iOS a tap
+/// anywhere on a widget opens its app, and a card that answered nothing there
+/// would be the one dead target on the Home Screen.
+private enum WidgetRoute {
+    static func list(_ kind: String) -> URL? {
+        URL(string: "org.aniswift.ios://list/\(kind)")
+    }
+
+    static let profile = URL(string: "org.aniswift.ios://profile")
+}
+
 /// The card a **Last Updated** widget draws: the medium size alone, with the
 /// single most recently updated entry, which is the one a card that wide and
 /// that short holds at a size worth reading.
@@ -332,13 +346,16 @@ struct AniswiftWidgetView: View {
             } else {
                 ForEach(visible) { row in
                     Link(destination: row.link) {
-                        AniswiftWidgetRowView(row: row, poster: entry.posters[row.id])
+                        AniswiftWidgetRowView(
+                            row: row, poster: entry.posters[row.id],
+                            refused: entry.refused == row.name)
                     }
                 }
                 Spacer(minLength: 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .widgetURL(WidgetRoute.list(entry.kind))
         .containerBackground(.fill.tertiary, for: .widget)
     }
 }
@@ -367,6 +384,9 @@ private struct AniswiftAiringRowView: View {
     let row: WidgetRow
     let poster: Data?
     let airing: WidgetAiring?
+    /// Whether this row's last **+1** was refused, so the card says the tap did
+    /// not land instead of drawing a count that did not move.
+    var refused = false
     @Environment(\.widgetFamily) private var family
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -490,6 +510,12 @@ private struct AniswiftAiringRowView: View {
                 name
                 countdown
                 state
+                if refused {
+                    Text("Not added. Open Aniswift.")
+                        .font(.caption2)
+                        .foregroundStyle(AiringInk.behind)
+                        .lineLimit(1)
+                }
                 HStack(spacing: 6) {
                     WidgetProgressBar(fraction: fraction)
                     Spacer(minLength: 2)
@@ -525,7 +551,8 @@ struct AniswiftAiringView: View {
                     if index > 0 { Divider() }
                     Link(destination: row.link) {
                         AniswiftAiringRowView(
-                            row: row, poster: entry.posters[row.id], airing: entry.airing[row.id]
+                            row: row, poster: entry.posters[row.id], airing: entry.airing[row.id],
+                            refused: entry.refused == row.name
                         )
                     }
                     // Each row takes an equal share of the card and is separated
@@ -536,6 +563,7 @@ struct AniswiftAiringView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .widgetURL(WidgetRoute.list("anime"))
         .containerBackground(.fill.tertiary, for: .widget)
     }
 }
@@ -545,6 +573,9 @@ struct AniswiftAiringView: View {
 private struct AniswiftWidgetRowView: View {
     let row: WidgetRow
     let poster: Data?
+    /// Whether this row's last **+1** was refused, so the card says the tap did
+    /// not land instead of drawing a count that did not move.
+    var refused = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var fraction: Double {
@@ -574,6 +605,12 @@ private struct AniswiftWidgetRowView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     WidgetProgressBar(fraction: fraction)
+                }
+                if refused {
+                    Text("Not added. Open Aniswift.")
+                        .font(.caption2)
+                        .foregroundStyle(AiringInk.behind)
+                        .lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
@@ -796,10 +833,13 @@ struct AniswiftStatsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             } else if family == .systemSmall {
                 smallLayout
+            } else if family == .systemLarge {
+                largeLayout
             } else {
                 mediumLayout
             }
         }
+        .widgetURL(WidgetRoute.profile)
         .containerBackground(.fill.tertiary, for: .widget)
     }
 
@@ -856,6 +896,37 @@ struct AniswiftStatsView: View {
         }
         .frame(maxWidth: .infinity)
     }
+
+    /// The same four totals on the large card, at the size the taller card can
+    /// give them: two columns, a rule between the rows and none between the
+    /// columns, which is the medium card's arrangement with room to breathe.
+    private var largeLayout: some View {
+        Grid(horizontalSpacing: 0, verticalSpacing: 20) {
+            GridRow {
+                largeCell(statistics[0])
+                largeCell(statistics.count > 1 ? statistics[1] : nil)
+            }
+            if statistics.count > 2 {
+                Divider().gridCellColumns(2)
+                GridRow {
+                    largeCell(statistics[2])
+                    largeCell(statistics.count > 3 ? statistics[3] : nil)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func largeCell(_ item: AniswiftStatistic?) -> some View {
+        VStack(spacing: 4) {
+            Text(item?.value ?? " ")
+                .font(.largeTitle.weight(.semibold).monospacedDigit())
+            Text(item?.label ?? " ")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
 }
 
 struct AniswiftStatsWidget: Widget {
@@ -865,7 +936,7 @@ struct AniswiftStatsWidget: Widget {
         }
         .configurationDisplayName("Profile Statistics")
         .description("Your anime and manga totals, and how many days you have watched.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 

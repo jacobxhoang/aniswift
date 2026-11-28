@@ -212,6 +212,32 @@ struct Title: Identifiable, Hashable, Codable {
         }
     }
 
+    /// A title opened from a page that knows an id and a name but no full
+    /// payload: the AniList mirror names a title by its MyAnimeList id, and the
+    /// detail page fetches the rest. The sparse copy carries no facts of its own,
+    /// so nothing is shown before the payload lands that could be wrong.
+    init(malID: Int, kind: Kind, name: String, image: URL?) {
+        self.malID = malID
+        self.kind = kind
+        self.name = name
+        original = name
+        self.image = image
+        english = nil
+        japanese = nil
+        sparseTitle = false
+        score = nil
+        format = nil
+        total = nil
+        members = nil
+        synopsis = nil
+        genres = nil
+        releaseYear = nil
+        catalogStatus = nil
+        slot = nil
+        premiere = nil
+        isAiring = false
+    }
+
     /// The next airing of this title, while it is still on the air.
     func nextAiring(schedule: AiringSchedule? = nil, after now: Date = .now) -> AiringProgress? {
         AiringProgress.next(

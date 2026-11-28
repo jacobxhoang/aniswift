@@ -140,7 +140,7 @@ struct CharactersScreen: View {
             .padding(.vertical, 8)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LedgerTileButtonStyle())
         .overlay(alignment: .bottom) { Divider().padding(.leading, 60) }
     }
 }
@@ -238,7 +238,14 @@ struct CharacterScreen: View {
         VStack(alignment: .leading, spacing: 10) {
             LedgerSectionTitle("Summary")
             if let about = profile.string("about", "biography") {
-                BiographyText(text: about)
+                // The credit line a biography ends with — "(Source: …)",
+                // "[Written by MAL Rewrite]" — reads as a caption under it, the
+                // way a title's summary carries its own.
+                let split = BiographyCredit.split(about)
+                BiographyText(text: split.body)
+                if let credit = split.credit {
+                    Text(credit).font(.footnote).foregroundStyle(.secondary)
+                }
             } else {
                 Text("No biography is available.").foregroundStyle(.secondary)
             }
@@ -298,6 +305,26 @@ struct CharacterScreen: View {
     }
 }
 
+/// A biography's credit line, split from its prose so it can be drawn as a
+/// caption: MyAnimeList ends one with "(Source: …)" or "[Written by MAL Rewrite]",
+/// and a title's summary draws the same kind of line the same way.
+enum BiographyCredit {
+    static func split(_ text: String) -> (body: String, credit: String?) {
+        var lines = text.components(separatedBy: .newlines)
+        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
+            lines.removeLast()
+        }
+        guard let last = lines.last else { return (text, nil) }
+        let trimmed = last.trimmingCharacters(in: .whitespaces)
+        let isCredit =
+            trimmed.hasPrefix("(Source:") || trimmed.hasPrefix("[Written by")
+            || trimmed.hasPrefix("Source:") || trimmed.hasPrefix("Written by")
+        guard isCredit else { return (text, nil) }
+        lines.removeLast()
+        return (lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), trimmed)
+    }
+}
+
 /// A voice actor, mangaka or staff member: their roles, their credits and what
 /// MyAnimeList knows about them. Opened from a character's voice actors, and from
 /// the authors a manga's header lists.
@@ -338,7 +365,16 @@ struct PersonScreen: View {
             VStack(alignment: .leading, spacing: LedgerLayout.sectionGap) {
                 header.padding(.horizontal, LedgerLayout.inset)
                 if let profile {
-                    if let about = profile.string("about", "biography") { summary(about) }
+                    if let about = profile.string("about", "biography") {
+                        // The credit line a biography ends with reads as a
+                        // footnote under the prose, the way a character's does.
+                        let split = BiographyCredit.split(about)
+                        BiographyText(text: split.body)
+                        if let credit = split.credit {
+                            Text(credit).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Divider().padding(.top, 6)
+                    }
                     if !roles.isEmpty { roleList }
                     ForEach(Kind.allCases) { kind in creditList(kind) }
                 } else if failed {
@@ -489,7 +525,7 @@ struct PersonScreen: View {
                 row
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LedgerTileButtonStyle())
         .personRowDivider()
     }
 
@@ -517,7 +553,7 @@ struct PersonScreen: View {
                                             image: item.image, symbol: item.kind == .anime ? "film" : "book",
                                             title: name, note: credit.note, linked: true)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(LedgerTileButtonStyle())
                                 }
                                 .personRowDivider()
                             } else {
@@ -745,6 +781,9 @@ struct ShowAllButton: View {
         Button(title, action: action)
             .font(.footnote.weight(.semibold))
             .buttonStyle(.borderless)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityHint(title.hasPrefix("Show") ? "Shows the rest of this section" : "Collapses this section")
     }
 }
 
@@ -889,10 +928,11 @@ private enum BiographyLinks {
             let start = match.output.startIndex
             links.append((start..<text.index(start, offsetBy: raw.count), url))
         }
-        // "Twitter: @name", "X: @name", "Instagram: @name" and "Facebook:
-        // name" are how a biography names an account: the label before a token is
-        // what makes it a handle, and only the handle itself is linked.
-        for match in text.matches(of: /(?i)(?:twitter|x|instagram|facebook)[^@\n]{0,12}@[A-Za-z0-9_.]{1,30}/) {
+        // "Twitter: @name", "X: @name", "Instagram: @name", "Facebook: name"
+        // and "YouTube: @name" are how a biography names an account: the label
+        // before a token is what makes it a handle, and only the handle itself is
+        // linked.
+        for match in text.matches(of: /(?i)(?:twitter|x|instagram|facebook|youtube)[^@\n]{0,12}@[A-Za-z0-9_.]{1,30}/) {
             appendHandle(&links, in: text, matched: match.output)
         }
         // Instagram's handle is often written without its @, so the label alone
@@ -909,6 +949,7 @@ private enum BiographyLinks {
         if value.hasPrefix("twitter") || value.hasPrefix("x") { return ("twitter", "x.com") }
         if value.hasPrefix("instagram") { return ("instagram", "instagram.com") }
         if value.hasPrefix("facebook") { return ("facebook", "facebook.com") }
+        if value.hasPrefix("youtube") { return ("youtube", "youtube.com") }
         return nil
     }
 
@@ -916,9 +957,14 @@ private enum BiographyLinks {
         _ links: inout [(Range<String.Index>, URL)], in text: String, matched: Substring
     ) {
         let value = String(matched)
-        guard let service = service(in: value), let start = handleStart(in: value, service: service.name),
-            let url = URL(string: "https://\(service.host)/\(value[start...])")
+        guard let service = service(in: value), let start = handleStart(in: value, service: service.name)
         else { return }
+        // A YouTube channel's address keeps the @ the line writes: /@name is the
+        // channel, while /name is a legacy path that answers for some channels
+        // only.
+        let handle = String(value[start...])
+        let path = service.name == "youtube" ? "@\(handle)" : handle
+        guard let url = URL(string: "https://\(service.host)/\(path)") else { return }
         let index = text.index(matched.startIndex, offsetBy: value.distance(from: value.startIndex, to: start))
         links.append((index..<matched.endIndex, url))
     }

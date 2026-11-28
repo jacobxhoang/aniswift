@@ -131,9 +131,25 @@ struct AniswiftApp: App {    @State private var store = Store()
     /// A widget's row carries a link to the title it draws, so a tap on a card
     /// lands where a tap on a list row would: the app reads the kind and the
     /// MyAnimeList id, asks the catalog for the page and shows it in a sheet.
+    /// A card's own margin opens what the card draws, which is where a tap lands
+    /// when it is not on a row: the list for a list card, the profile for the
+    /// statistics card.
     private func openWidgetLink(_ url: URL) {
-        guard url.scheme == "org.aniswift.ios", url.host == "title" else { return }
+        guard url.scheme == "org.aniswift.ios" else { return }
         let parts = Array(url.pathComponents.dropFirst())
+        switch url.host {
+        case "list":
+            guard let kind = parts.first.flatMap(Kind.init(rawValue:)) else { return }
+            tab = kind.rawValue
+            return
+        case "profile":
+            tab = "profile"
+            return
+        case "title":
+            break
+        default:
+            return
+        }
         guard parts.count >= 2, let kind = Kind(rawValue: parts[0]),
             let malID = Int(parts[1])
         else { return }
@@ -156,7 +172,8 @@ struct AniswiftApp: App {    @State private var store = Store()
         }
     }
 
-    /// Locks on launch, and after the timer runs out in the background. Both    /// the switch and the timer are read from the settings, so a change there
+    /// Locks on launch, and after the timer runs out in the background. Both
+    /// the switch and the timer are read from the settings, so a change there
     /// reaches the next launch and the next background.
     private func updateLock(for phase: ScenePhase) {
         switch phase {
@@ -1166,6 +1183,7 @@ struct SignInButton: View {
 
 struct AccountScreen: View {
     @Environment(Store.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loadingProfile = false
     @State private var profileUnavailable = false
     /// Every Profile toggle, read once and refreshed when Settings writes one.
@@ -1234,7 +1252,7 @@ struct AccountScreen: View {
         }
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle(store.account?.name ?? "Profile")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .large)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 if let name = store.account?.name,
@@ -1413,6 +1431,12 @@ struct FriendProfileScreen: View {
     @Environment(Store.self) private var store
     let friend: Friend
 
+    /// The same portrait and tile sizes the Profile shelf uses, so a person
+    /// reads the same on either page.
+    @ScaledMetric(relativeTo: .footnote) private var scaledFriendAvatar: CGFloat = 72
+    private var friendAvatarSize: CGFloat { min(scaledFriendAvatar, 72 * 1.4) }
+    private var friendTileWidth: CGFloat { friendAvatarSize + 28 }
+
     @State private var loading = true
     @State private var unavailable = false
     @State private var updates: [FriendUpdate]?
@@ -1490,30 +1514,31 @@ struct FriendProfileScreen: View {
         if let friendFriends, !friendFriends.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 LedgerSectionTitle("Friends")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 16) {
-                        ForEach(friendFriends) { person in
-                            NavigationLink(value: person) {
-                                VStack(spacing: 8) {
-                                    Art(url: person.avatar, symbol: "person.fill")
-                                        .frame(width: 64, height: 64)
-                                        .clipShape(.circle)
-                                        .overlay {
-                                            Circle().strokeBorder(Palette.hairline)
-                                                .allowsHitTesting(false)
-                                        }
-                                    Text(person.name)
-                                        .font(.caption)
-                                        .lineLimit(1)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .frame(width: 76)
-                                .contentShape(Rectangle())
+                LedgerShelf(spacing: 14, inset: 0) {
+                    ForEach(friendFriends) { person in
+                        NavigationLink(value: person) {
+                            VStack(spacing: 8) {
+                                Art(url: person.avatar, symbol: "person.fill")
+                                    .frame(width: friendAvatarSize, height: friendAvatarSize)
+                                    .clipShape(.circle)
+                                    .overlay {
+                                        Circle().strokeBorder(Palette.hairline)
+                                            .allowsHitTesting(false)
+                                    }
+                                Text(person.name)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2, reservesSpace: true)
+                                    .frame(width: friendTileWidth)
                             }
-                            .buttonStyle(.plain)
+                            .frame(width: friendTileWidth)
+                            .contentShape(Rectangle())
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("Open \(person.name)’s profile")
                         }
+                        .buttonStyle(LedgerTileButtonStyle())
                     }
-                    .padding(.horizontal, LedgerLayout.inset)
                 }
             }
             .padding(.horizontal, LedgerLayout.inset)
@@ -1570,7 +1595,7 @@ struct FriendProfileScreen: View {
                                 }
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(LedgerTileButtonStyle())
                         }
                     }
                 }
@@ -1730,6 +1755,7 @@ private struct FriendMediaListScreen: View {
                 .padding(.vertical, 3)
                 .contentShape(Rectangle())
         }
+        .buttonStyle(LedgerTileButtonStyle())
         .listRowBackground(Color.clear)
     }
 
@@ -1747,7 +1773,7 @@ private struct FriendMediaListScreen: View {
             let count = entry.total.flatMap { $0 > 0 ? "\(progress) / \($0)" : nil } ?? progress.formatted()
             details.append("\(count) \(kind.unit.lowercased())")
         }
-        if let score = entry.score, score > 0 { details.append("★ \(score)/10") }
+        if let score = entry.score, score > 0 { details.append("\(score)/10") }
         return details.joined(separator: " · ")
     }
 
@@ -2132,6 +2158,7 @@ private struct ProfileStatisticsSection: View {
 }
 
 struct AboutScreen: View {
+    @Environment(Store.self) private var store
     private let credits = [
         Credit("MyAnimeList", "Account sign-in, lists, and personal anime suggestions", "https://myanimelist.net"),
         Credit("Tenrai", "Anime and manga catalog", "https://tenrai.org"),
@@ -2213,6 +2240,9 @@ struct AboutScreen: View {
                 statusRow("Signature groups", value: signatureGroupList)
                 statusRow("App Group", value: grantedGroup)
                 statusRow("Widget data", value: widgetData)
+                if let request = store.lastCatalogRequest {
+                    statusRow("Last catalog request", value: request)
+                }
             } header: {
                 Text("Widget diagnostics")
             } footer: {

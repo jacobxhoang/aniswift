@@ -190,6 +190,7 @@ struct ListsScreen: View {
     @State private var undo: ListUndo?
     @State private var saving: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let rowInset: CGFloat = 10
 
     init(kind: Kind) {
@@ -351,7 +352,7 @@ struct ListsScreen: View {
         .scrollContentBackground(.hidden)
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle(kind.label)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .large)
         .toolbar {
             if store.account != nil {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -1065,6 +1066,7 @@ struct DiscoverScreen: View {
     @State private var finishedLoadingShelves = false
     @State private var failedShelves: Set<DiscoverShelf> = []
     @State private var searchKind: Kind = .anime
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var searchTerm: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -1078,7 +1080,7 @@ struct DiscoverScreen: View {
         }
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle("Discover")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .large)
         .safeAreaInset(edge: .top, spacing: 0) {
             if !searchTerm.isEmpty {
                 Picker("Search category", selection: $searchKind) {
@@ -1333,20 +1335,18 @@ struct CatalogFacetScreen: View {
         .navigationTitle(facet.category.usesGenreIndex ? facet.name : "More from \(facet.name)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if facet.category.usesGenreIndex {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("Sort titles", selection: $sort) {
-                            ForEach(CatalogFacetSort.allCases) { option in
-                                Text(option.rawValue).tag(option)
-                            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("Sort titles", selection: $sort) {
+                        ForEach(CatalogFacetSort.allCases) { option in
+                            Text(option.rawValue).tag(option)
                         }
-                        .sensoryFeedback(.selection, trigger: sort)
-                    } label: {
-                        Label("Sort titles", systemImage: "arrow.up.arrow.down")
                     }
-                    .accessibilityValue(sort.rawValue)
+                    .sensoryFeedback(.selection, trigger: sort)
+                } label: {
+                    Label("Sort titles", systemImage: "arrow.up.arrow.down")
                 }
+                .accessibilityValue(sort.rawValue)
             }
         }
     }
@@ -1354,7 +1354,32 @@ struct CatalogFacetScreen: View {
     private var results: some View {
         PosterResults(name: facet.name, shelf: nil,
                       query: search.trimmingCharacters(in: .whitespacesAndNewlines),
-                      kind: facet.kind, facet: facet, sort: facet.category.usesGenreIndex ? sort : .newest)
+                      kind: facet.kind, facet: facet, sort: sort)
+    }
+}
+
+/// The Feed's bottom sentinel. A `task` on this row would fire as soon as the
+/// screen opened, so the first page would load the whole feed before the reader
+/// scrolled; the sentinel waits for its row to appear, then asks for the next page.
+private struct FeedLoadMore: View {
+    let load: () async -> Void
+    @Environment(Store.self) private var store
+    @State private var requested: Int?
+
+    var body: some View {
+        // The row sits below the current page's rows, so `onAppear` is the
+        // moment the reader scrolls to it. One request per page counter, even
+        // if a layout pass shows the row more than once.
+        ProgressView("Loading friend activity")
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .opacity(store.hasMoreFriendActivity ? 1 : 0)
+            .onAppear {
+                let page = store.friendFeedPage
+                guard store.hasMoreFriendActivity, requested != page else { return }
+                requested = page
+                Task { await load() }
+            }
+            .accessibilityLabel("Loading more friend activity")
     }
 }
 
@@ -1543,8 +1568,8 @@ struct PosterResults: View {
     @State private var generation = UUID()
     @State private var activeRequest: String?
     @State private var visibleResult: String?
-    /// What the last request asked for, drawn under an empty page: a screen that
-    /// finds nothing has to say which query came back empty.
+    /// The request a diagnostic line would name, kept outside the page: an empty
+    /// state says what the reader can do next, and About names the failed request.
     @State private var lastRequest: String?
     /// What a failed request said, word for word: a page that cannot load has to
     /// say why rather than guess at it.
@@ -1552,6 +1577,12 @@ struct PosterResults: View {
 
     private var requestKey: String { "\(kind.rawValue)-\(sort.rawValue)-\(query)" }
     private var showsProducerRows: Bool { facet?.category.usesGenreIndex == false }
+    /// What this screen asks for, named by the page it asks rather than by the
+    /// kind alone: two studios share a kind, a sort and an empty search, so their
+    /// answers are kept apart.
+    private var answerKey: String {
+        "\(facet?.name ?? shelf?.rawValue ?? kind.rawValue)-\(sort.rawValue)-\(query)"
+    }
 
     var body: some View {
         ScrollView {
@@ -1582,9 +1613,6 @@ struct PosterResults: View {
                         Text(query.isEmpty
                             ? "Nothing here yet. Pull down to refresh."
                             : "Try another search or section.")
-                        if let lastRequest {
-                            Text(lastRequest).font(.caption2).monospaced()
-                        }
                     } actions: {
                         if let search = Self.searchURL(query, kind: kind) {
                             Link("Search MyAnimeList", destination: search)
@@ -1619,6 +1647,12 @@ struct PosterResults: View {
                 page = 1
                 more = false
                 failed = false
+            }
+            // A page the store already holds is drawn before the request goes
+            // out, so a screen rebuilt while its request was in flight keeps the
+            // rows that arrived for it.
+            if titles.isEmpty, let answered = store.catalogAnswer("\(answerKey)-1") {
+                titles = answered.items
             }
             if page == 1 && !failed { await load() }
         }
@@ -1681,11 +1715,18 @@ struct PosterResults: View {
             if refresh, result.items.isEmpty {
                 result = try await request(false)
             }
+            if !result.items.isEmpty {
+                store.remember(result, key: "\(answerKey)-\(page)")
+            }
             // The rows are kept whatever happened to the view while they were in
             // flight: a screen that was rebuilt mid-request was discarding the
             // answer it had just been handed, which is how a studio page with
             // dozens of titles settled on "No titles found".
-            if let asked = lastRequest { lastRequest = asked + " · \(result.items.count) rows" }
+            if let asked = lastRequest, store.account != nil {
+                // The request stays with the diagnostic surface in About rather
+                // than in the empty state the reader sees.
+                store.lastCatalogRequest = asked + " · \(result.items.count) rows"
+            }
             titles = unique(titles + result.items)
             page += 1
             more = result.more
@@ -1702,7 +1743,7 @@ struct PosterResults: View {
             }
             if !Task.isCancelled {
                 let said = (error as? APIError)?.message ?? error.localizedDescription
-                failureMessage = [said, API.lastFailure].compactMap { $0 }.joined(separator: " · ")
+                failureMessage = [said, lastRequest, API.lastFailure].compactMap { $0 }.joined(separator: " · ")
             }
             failed = true
         }
@@ -1886,6 +1927,7 @@ struct CatalogBrowser: View {
 
 struct FriendsScreen: View {
     @Environment(Store.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // A ScrollView, not a List: List resolves a row that contains links as a
@@ -1929,11 +1971,12 @@ struct FriendsScreen: View {
                         Divider().overlay(Palette.hairline)
                             .padding(.horizontal, LedgerLayout.inset)
                     }
-                    if store.hasMoreFriendActivity {
-                        NextPageIndicator(label: "Loading friend activity", page: store.friendFeedPage) {
-                            await store.loadFriends()
-                        }.padding(rowInsets)
-                    } else if store.activity.isEmpty,
+                    // A sentinel below the rows, not a task that fires as soon as
+                    // the view opens: each page is read when this row is scrolled
+                    // into view, and appended rows push it down for the next one.
+                    FeedLoadMore { await store.loadFriends() }
+                        .padding(rowInsets)
+                    if store.activity.isEmpty,
                         store.loadingFriends
                             || (store.friendFeedPage == 0 && store.friendMessage == nil)
                     {
@@ -1953,7 +1996,7 @@ struct FriendsScreen: View {
         }
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle("Feed")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .large)
         .toolbar {
             if store.account != nil {
                 ToolbarItem(placement: .topBarTrailing) {

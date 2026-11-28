@@ -10,6 +10,9 @@ final class Store {
     var account: Account?
     var checking = true
     var message: String?
+    /// The last catalog request and its row count, shown under About's widget
+    /// diagnostics rather than in a page that found nothing to draw.
+    var lastCatalogRequest: String?
     private(set) var organization = ListOrganization()
     private var savedLists: [Kind: SavedList] = [:]
     /// Every list row by title id, so a poster tile reads its saved row in one
@@ -35,8 +38,11 @@ final class Store {
     /// Set when a page of the feed could not be read, so the feed stops asking
     /// for a page that will not arrive until the reader refreshes it.
     private(set) var feedPageStalled = false
+    /// The cursors are seeded for every friend and kind, so an older history
+    /// page is still available even when the first page read every friend's
+    /// recent updates; that keeps the scroll's next page alive on a small list.
     var hasMoreFriendActivity: Bool {
-        (checkedFriends < friends.count || !historyCursors.isEmpty) && !feedPageStalled
+        !feedPageStalled && (checkedFriends < friends.count || !historyCursors.isEmpty)
     }
 
     private var profiles = ProfileCache.read()
@@ -46,12 +52,14 @@ final class Store {
     private static let feedBackoffKey = "feed"
     private static let publicRetryDelays: [TimeInterval] = [15, 30, 60]
     /// One friend answers with a handful of updates, so a page is built from
-    /// several friends: twelve per request group, up to four groups, until the
-    /// page holds enough rows to scroll instead of looking empty.
+    /// several friends: twelve per request group. The first page stops at one
+    /// group while later pages, asked for by the scroll, can read more.
     private static let feedFriendBatch = 12
+    private static let feedInitialBatchLimit = 1
     private static let feedBatchLimit = 4
     private static let feedOlderPageLimit = 2
-    private static let feedPageTarget = 30
+    /// What one drawn page holds before the next one is asked for by scrolling.
+    private static let feedPageTarget = 12
     /// A saved feed older than this is refreshed when the tab is opened, so a
     /// snapshot from an earlier run cannot keep the feed short for good.
     private static let feedWindow: TimeInterval = 10 * 60
@@ -301,6 +309,17 @@ final class Store {
     var lists: [Kind: [ListEntry]] { savedLists.mapValues(\.items) }
     var nextList: [Kind: Int] { savedLists.compactMapValues { $0.more ? $0.page + 1 : nil } }
 
+    /// The last answer each catalog page gave, kept beside the view that asked for
+    /// it: a screen rebuilt while its request was in flight started over from
+    /// nothing, which left a studio page empty after the provider had answered.
+    private var catalogAnswers: [String: Page<Title>] = [:]
+
+    /// The page a request already answered in this session, when it has.
+    func catalogAnswer(_ key: String) -> Page<Title>? { catalogAnswers[key] }
+
+    /// Keeps an answer for the next screen that asks the same question.
+    func remember(_ page: Page<Title>, key: String) { catalogAnswers[key] = page }
+
     func restore() async {
         guard api.hasSession else { checking = false; return }
         if let cache = ListCache.read() {
@@ -309,6 +328,10 @@ final class Store {
             savedLists = cache.lists
             restoreFriendFeed(for: cache.account)
             checking = false
+            // The widgets read the file, not the app, so a saved list is written
+            // out before any list is read again: a card added after a launch used
+            // to say there was nothing to draw while the app held its rows.
+            writeWidgetSnapshot()
         }
         let generation = accountGeneration
         do {
@@ -754,7 +777,11 @@ final class Store {
             var updates: [FriendUpdate] = []
             var failures = 0
             var batches = 0
-            while batches < Self.feedBatchLimit, start < refreshedFriends.count {
+            // A first page is one group of friends, drawn as soon as it lands.
+            // Later pages are asked for by the scroll and can read up to four
+            // groups until they hold a screenful.
+            let batchLimit = friendFeedPage == 0 || reset ? Self.feedInitialBatchLimit : Self.feedBatchLimit
+            while batches < batchLimit, start < refreshedFriends.count {
                 let batch = Array(refreshedFriends.dropFirst(start).prefix(Self.feedFriendBatch))
                 guard !batch.isEmpty else { break }
                 let result = await loadRecentFriendActivity(batch, refresh: reset)
@@ -768,13 +795,15 @@ final class Store {
                 if unique(updates).count >= Self.feedPageTarget { break }
             }
 
-            // Recent activity is only a friend's last few entries, so a page that
-            // is still thin fills from their list pages before it is drawn — the
-            // pages "Load older activity" walks — instead of showing a handful of
-            // rows and leaving the reader to tap for the rest.
+            // Recent activity is only a friend's last few entries. On a page
+            // asked for by the scroll, a thin answer is filled from their list
+            // pages before it is drawn; the first page is drawn as it is so the
+            // feed does not build the whole history before the first frame.
+            let wantsOlderPages = friendFeedPage > 0 && !reset
             var olderPages = 0
-            while unique(updates).count < Self.feedPageTarget, olderPages < Self.feedOlderPageLimit,
-                let older = await loadOlderActivity(cursors)
+            while wantsOlderPages, unique(updates).count < Self.feedPageTarget,
+                  olderPages < Self.feedOlderPageLimit,
+                  let older = await loadOlderActivity(cursors)
             {
                 guard !Task.isCancelled, accountGeneration == generation else { return }
                 cursors = older.cursors

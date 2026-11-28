@@ -1896,7 +1896,7 @@ struct TitleReviewsScreen: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
                         }
                         .padding(.vertical, 13)
@@ -1912,7 +1912,11 @@ struct TitleReviewsScreen: View {
                 } else if let nextPage {
                     NextPageIndicator(label: "Loading reviews", page: nextPage) { await load() }
                 } else if reviews.isEmpty {
-                    ContentUnavailableView("No reviews yet", systemImage: "text.alignleft")
+                    ContentUnavailableView {
+                    Label("No reviews yet", systemImage: "text.alignleft")
+                } description: {
+                    Text("No one has reviewed this title yet.")
+                }
                 }
             }
             .padding(LedgerLayout.inset)
@@ -2043,7 +2047,7 @@ struct TitleReviewReader: View {
                 if let url = review.url {
                     Menu {
                         ShareLink(item: url)
-                        Link(destination: url) { Label("View on MyAnimeList", systemImage: "arrow.up.right") }
+                        Link(destination: url) { Label("View on MAL", systemImage: "arrow.up.right") }
                     } label: { Label("Review options", systemImage: "ellipsis") }
                 }
             }
@@ -2088,8 +2092,8 @@ private struct TitleFriendActivityRow: View {
                             Text(progressLabel).foregroundStyle(.secondary)
                         }
                         if let score = item.score, score > 0 {
-                            Label("\(score) / 10", systemImage: "star.fill")
-                                .foregroundStyle(.yellow)
+                            Text("\(score)/10")
+                                .foregroundStyle(.secondary)
                                 .accessibilityLabel("Score \(score) out of 10")
                         }
                     }
@@ -2099,7 +2103,7 @@ private struct TitleFriendActivityRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .padding(.top, 3)
                     .accessibilityHidden(true)
             }
@@ -2353,7 +2357,7 @@ struct ListEditor: View {
             }
             if let error { Label(error, systemImage: "exclamationmark.circle") }
             if original != nil {
-                Button("Remove from My List", role: .destructive) { confirmRemoval = true }
+                Button("Remove from List", role: .destructive) { confirmRemoval = true }
             }
         }
         .scrollContentBackground(.hidden)
@@ -2512,12 +2516,8 @@ struct ListEditor: View {
             .frame(maxWidth: .infinity)
             .background(Palette.sheet)
         }
-        .alert("Couldn’t update your list", isPresented: Binding(
-            get: { error != nil }, set: { if !$0 { error = nil } }
-        )) {
-            Button("OK", role: .cancel) { error = nil }
-        } message: {
-            Text(error ?? "")
+        .onChange(of: error) { _, value in
+            if let value { store.message = value }
         }
     }
 

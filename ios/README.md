@@ -27,7 +27,7 @@ xcodebuild -project ios/Aniswift.xcodeproj -scheme Aniswift \
 | --- | --- |
 | Anime and Manga | Expand status groups, order and narrow the list in **Sort and Filter** (five orders, either direction, then status, format, entry-detail and year chips — the format chips are the tab's own, so Manga offers manga, novels, one-shots and manhwa — remembered per tab), search loaded entries, and use swipe actions to update progress or remove a title, each with a six-second Undo. A list that has read every entry says so under its last row. The list reads every page on its own once it opens, so it arrives whole instead of growing as you scroll. A title that is still on the air names its next episode under its facts, in **amber** while an episode that already aired is unwatched and **green** once you are caught up with every one of them. Signed out, the tab says what will appear there and offers the catalog. |
 | Discover | Search anime and manga using the system search field, browse releases and rankings, and open title details. |
-| Feed | Browse public friend updates, gathered from a dozen friends at a time and from their list pages while that is thin. Tap a name or avatar to open a native profile. Tap a title or poster to see its details. |
+| Feed | Browse public friend updates. The first page shows the newest updates from a dozen friends, and scrolling brings the next page — more friends' recent updates, then older entries from their list pages — so the feed grows as you read instead of arriving whole. Tap a name or avatar to open a native profile. Tap a title or poster to see its details. |
 | Profile | Your card names the account and puts its anime and manga totals on one line, with days watched and chapters read under them. Below it, one **Statistics** panel holds both kinds — pick Anime or Manga, and open or shut it to see the totals, the share each status takes and the counts. Then friends and public favorites, custom lists, sharing your MyAnimeList profile, **Settings → Profile** for what appears, and Settings from the toolbar gear. |
 
 Friend profiles show public stats, recent list updates newest first, and favorite anime and manga. Tap a favorite
@@ -155,19 +155,20 @@ A title
 AniList carries no next episode for shows its count alone, so a card never claims an episode it cannot place. The
 countdown is asked of AniList by the widget itself, which needs no sign-in for it. No artwork sits behind the
 rows: the card keeps the same plain background as the others. A tap a card could not complete is written down
-rather than lost: the snapshot records it and the app says **Could not add … from the widget** the next time it
-opens, since a widget has no way to raise an alert of its own. At an accessibility text size a card turns to words
+rather than lost: the row says **Not added. Open Aniswift.** at once, and the app says **Could not add … from the
+widget** the next time it opens, since a widget has no way to raise an alert of its own. At an accessibility text size a card turns to words
 alone — on both widgets the picture steps out rather than squeezing the title — which is the most a Home Screen card
 can do with text that large.
 
 The **+1** button adds one episode or chapter straight to MyAnimeList, with the token the app keeps for it in the
 App Group container — the one copy outside the Keychain, protected until the device is first unlocked and removed
-when you sign out — and the row moves with it. A request that fails leaves the row where it was.
+when you sign out — and the row moves with it. A request that fails leaves the row where it was. A tap on a row opens that title, and a
+tap anywhere else on a card opens the list it draws.
 
 **Profile Statistics** draws the totals MyAnimeList publishes for the account — anime, manga, days watched and
 chapters read — each with its glyph: a small widget carries two of them with a rule between, and a medium one all
-four in a grid. The app writes them into the same App Group container whenever a list is read or edited and
-whenever your Profile or a friend's profile reads its statistics, so the widget follows the app without opening it.
+four in a grid, and a large one the same four at a larger size. A tap on the card opens your Profile. The app writes them into the same App Group container whenever a list is read or edited,
+whenever your Profile or a friend's profile reads its statistics, and once at launch from the saved list, so the widget follows the app without opening it.
 Until one has been written it says **Open Aniswift to read your statistics.**, and a total the provider does not
 publish is left out rather than drawn as a zero.
 

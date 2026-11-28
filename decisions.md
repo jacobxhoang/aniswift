@@ -92,3 +92,23 @@
 - Rests on: `AppGroup`, which reads its own entitlements through Security's task API
   (`SecTaskCopyValueForEntitlement`, looked up at runtime so a system without it falls back to the app's own group)
   and takes the first group that opens
+
+
+
+## 2026-11-26 · A catalog answer is kept outside the view that asked for it
+- Decided by: the agent, as a default while a studio page's first load still comes up empty
+- Why: a studio page asked the right query and still showed "No titles found", and the row count its own debug line was meant to append never reached the screen, so the answer was being lost by the view that asked rather than by the provider; a page kept in the store survives a screen that is rebuilt mid-request
+- Rejected: another retry inside the view, which had already failed four times; and moving the whole facet screen into the store, which is a larger change than the evidence supports
+- Rests on: `Store.catalogAnswer(_:)` and `remember(_:key:)` with `PosterResults.answerKey`, which names a page by its facet, sort and search so two studios never share an answer
+
+## 2026-11-26 · One action keeps one name
+- Decided by: the agent, from the improvement list's consistency item
+- Why: "Remove from My List" and "Remove from List" named one action in two places, as did "View on MyAnimeList" and "View on MAL", and a reader learns a control once
+- Rejected: the longer form everywhere, since the title menu is the shorter place to read it
+- Rests on: `TitleScreen`'s title menu and its editor, which now both say "Remove from List", and the title and review menus, which both say "View on MAL"
+
+## 2026-11-26 · A card says what happened, and opens what it draws
+- Decided by: the agent, from the improvement list in `.impeccable/evaluation-aniswift-improvements.md`
+- Why: a refused **+1** was answered at the next launch, hours later, which reads as a tap that missed; a tap on a card's own margin did nothing, the one dead target on the Home Screen; and the statistics card stopped at medium while the view already knew four totals
+- Rejected: taking the button off the card, which costs the surface its reason to exist; and a notification, which the app refuses
+- Rests on: `AniswiftWidgetEntry.refused`, `WidgetRoute`, the refusal line in `AniswiftWidgetRowView` and `AniswiftAiringRowView`, `AniswiftStatsView.largeLayout`, and `AniswiftApp.openWidgetLink` answering `list` and `profile`

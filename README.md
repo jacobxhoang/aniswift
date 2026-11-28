@@ -18,8 +18,8 @@ its own.
   while you are behind and green once you have caught up. Tapping a poster shows it full screen, where it zooms on a
   double tap or pinch and closes from the glass X. Characters open their own
   profile, their voice actors and a manga’s authors open a page of their roles and staff credits.
-- **Friends feed** — public updates from MyAnimeList friends, older pages, and native friend profiles with
-  statistics, favorites, recent activity and the friend's own friends.
+- **Friends feed** — public updates from MyAnimeList friends, paged as you scroll through recent updates and older
+  entries, and native friend profiles with statistics, favorites, recent activity and the friend's own friends.
 - **Profile** — account statistics, friends, public favorites (anime, manga, characters and people), custom
   lists, and a share link to the MyAnimeList profile.
 - **Home Screen widgets** — **Last Updated Anime** and **Last Updated Manga**, a medium card with the newest
