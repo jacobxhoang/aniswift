@@ -1257,13 +1257,8 @@ struct AccountScreen: View {
     /// Every Profile toggle, read once and refreshed when Settings writes one.
     @State private var preferences = ProfilePreferences()
 
-    @ViewBuilder
     var body: some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: LedgerLayout.gap) { content }
-        } else {
-            content
-        }
+        content
     }
 
     @ViewBuilder
@@ -1326,7 +1321,9 @@ struct AccountScreen: View {
                     .ledgerPanel()
                     .padding(.horizontal, LedgerLayout.inset)
                 }
-            }.padding(.vertical, 18).frame(maxWidth: 800).frame(maxWidth: .infinity)
+            }.padding(.top, typeSize.isAccessibilitySize ? 18 : 8)
+                .padding(.bottom, 18)
+                .frame(maxWidth: 800).frame(maxWidth: .infinity)
         }
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle(store.account?.name ?? "Profile")

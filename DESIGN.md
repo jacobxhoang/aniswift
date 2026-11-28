@@ -84,9 +84,10 @@ One component per job, drawn from `AniswiftApp.swift`:
   Liquid Glass for iOS 26 and a material or bordered fallback below it. Primary actions keep the ledger's capsule:
   `.glassProminent` turns solid white under the White accent in dark mode, so the label disappears.
 - `LedgerControlGlass` — a title page's status buttons and facet chips, with the same glass and shape on both;
-  `FilterChipGlass` and `LedgerGlassBar` give the filter sheet's chips and the list's Undo bar the same surface. The
-  Profile wraps its cards in a `GlassEffectContainer` so they share one material on iOS 26. Navigation-bar buttons
-  keep the system's own glass; adding `ledgerGlassCircle` to a toolbar button draws a second ring around it.
+  `FilterChipGlass` and `LedgerGlassBar` give the filter sheet's chips and the list's Undo bar the same surface.
+  Navigation-bar buttons keep the system's own glass; adding `ledgerGlassCircle` to a toolbar button draws a second
+  ring around it. A `GlassEffectContainer` around a whole screen is not used: it took the navigation bar's
+  background away and let the large title overlap the first card.
 - `ledgerHeroPanel` — the Profile's name area and statistics panel: tinted glass with the app's hairline edge,
   elevated above the page; the same shape and edge in a system material on iOS 17 through 25.
 - `FilterChip` — a choice that is on says so with a checkmark as well as a fill.
