@@ -435,8 +435,7 @@ struct ListsScreen: View {
                 }
                 .padding(.horizontal, LedgerLayout.inset)
                 .padding(.vertical, 4)
-                .background(.regularMaterial)
-                .overlay(alignment: .top) { Divider().overlay(Palette.hairline) }
+                .modifier(LedgerGlassBar())
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .accessibilityElement(children: .combine)
             }
@@ -726,17 +725,46 @@ private struct FilterChip: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .frame(minHeight: 44)
-            .background(isOn ? Palette.fill : Color.clear, in: .capsule)
-            .overlay {
-                Capsule()
-                    .strokeBorder(isOn ? Palette.border : Palette.hairline)
-                    .allowsHitTesting(false)
-            }
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .modifier(FilterChipGlass(isOn: isOn))
         .accessibilityLabel(title)
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
+    }
+}
+
+/// A bar that floats above the page's edge: glass on iOS 26, a system material
+/// with the app's hairline below it.
+private struct LedgerGlassBar: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: .rect(cornerRadius: LedgerLayout.panelRadius))
+        } else {
+            content
+                .background(.regularMaterial, in: .rect(cornerRadius: LedgerLayout.panelRadius))
+                .overlay(alignment: .top) { Divider().overlay(Palette.hairline) }
+        }
+    }
+}
+
+/// A chip is a small floating control: real glass on iOS 26, the ledger's own
+/// fill and hairline below it. A chosen chip keeps its checkmark in both.
+private struct FilterChipGlass: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(isOn ? .regular.interactive() : .regular, in: .capsule)
+        } else {
+            content
+                .background(isOn ? Palette.fill : Color.clear, in: .capsule)
+                .overlay {
+                    Capsule()
+                        .strokeBorder(isOn ? Palette.border : Palette.hairline)
+                        .allowsHitTesting(false)
+                }
+        }
     }
 }
 

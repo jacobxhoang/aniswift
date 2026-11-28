@@ -330,7 +330,6 @@ struct TitleScreen: View {
         }
         .sheet(item: $editor) { mode in
             ListEditor(title: current, original: saved, mode: mode)
-                .presentationDetents(editorDetents(mode))
                 .presentationBackground(Palette.sheet)
                 .presentationDragIndicator(.visible)
         }
@@ -356,7 +355,8 @@ struct TitleScreen: View {
         let baseHeight: CGFloat = switch mode {
         case .status: 250
         case .progress: 196
-        case .score, .full: 166
+        case .score: 196
+        case .full: 166
         }
         return [.height(baseHeight + quickSheetExtra), .large]
     }
@@ -598,14 +598,10 @@ struct TitleScreen: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 46)
-            .background(Palette.surface, in: .rect(cornerRadius: LedgerLayout.panelRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: LedgerLayout.panelRadius).strokeBorder(Palette.hairline)
-                    .allowsHitTesting(false)
-            }
             .contentShape(.rect(cornerRadius: LedgerLayout.panelRadius))
         }
         .buttonStyle(.plain)
+        .modifier(LedgerControlGlass())
         .opacity(changingList ? 0.55 : 1)
         .accessibilityHint("Opens \(label.lowercased()) settings")
         .disabled(changingList)
@@ -763,7 +759,7 @@ struct TitleScreen: View {
         Text(name).font(.subheadline)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Palette.surface, in: .capsule)
+            .modifier(LedgerControlGlass(capsule: true))
     }
 
     @ViewBuilder
@@ -2184,6 +2180,8 @@ struct ListEditor: View {
     @State private var askingForScore = false
     /// The score sheet's star follows Dynamic Type like the text beside it.
     @ScaledMetric(relativeTo: .largeTitle) private var starSize: CGFloat = 46
+    /// The quick sheet's height follows Dynamic Type with its controls.
+    @ScaledMetric(relativeTo: .body) private var quickSheetExtra: CGFloat = 32
 
     init(title: Title, original: ListEntry?, mode: Mode = .full) {
         self.title = title
@@ -2296,7 +2294,25 @@ struct ListEditor: View {
                 }
                 if !ready { await prepare() }
             }
+            // The post-completion prompt has a heading, a sentence and two
+            // buttons beside the counter; a quick sheet is one counter and an
+            // Update bar. Each gets its own height so neither leaves a gap.
+            .presentationDetents(
+                askingForScore ? [.large] : Self.detents(for: mode, extra: quickSheetExtra))
         }
+    }
+
+    /// The height of a quick editor, before the post-completion prompt takes
+    /// over the sheet. The prompt is full height, so it never has to fit a
+    /// heading and buttons into a counter's detent.
+    private static func detents(for mode: Mode, extra: CGFloat) -> Set<PresentationDetent> {
+        guard mode != .full else { return [.large] }
+        let base: CGFloat = switch mode {
+        case .status: 250
+        case .progress, .score: 196
+        case .full: 166
+        }
+        return [.height(base + extra), .large]
     }
 
     private var preparation: some View {

@@ -77,12 +77,24 @@ One component per job, drawn from `AniswiftApp.swift`:
 - `LedgerSectionTitle` and `LedgerViewAll` — one heading and one "see everything" link.
 - `CoverTile`, `PosterShelf`, `Rail`, `TitleRow`, `PortraitCard` — posters and people; each presses through
   `LedgerTileButtonStyle`, reads as one VoiceOver element, and a poster's score is named out of ten.
-- `ledgerPanel` — the one card. `LedgerProblem` and `SavedDataNote` are the notice family on top of it, and
-  `LedgerFailureBar` is the app's own failure at the bottom edge with a Dismiss.
+- `ledgerPanel` — the one card, native glass on iOS 26 and a system material below it. `LedgerProblem` and
+  `SavedDataNote` are the notice family on top of it, and `LedgerFailureBar` is the app's own failure at the bottom
+  edge with a Dismiss.
 - `ledgerGlassButton`, `ledgerGlassBadge`, `ledgerGlassCircle`, `ledgerProminentButton` — the controls, on
-  Liquid Glass for iOS 26 and a material or bordered fallback below it.
+  Liquid Glass for iOS 26 and a material or bordered fallback below it. Primary actions keep the ledger's capsule:
+  `.glassProminent` turns solid white under the White accent in dark mode, so the label disappears.
+- `LedgerControlGlass` — a title page's status buttons and facet chips, with the same glass and shape on both;
+  `FilterChipGlass` and `LedgerGlassBar` give the filter sheet's chips and the list's Undo bar the same surface. The
+  Profile wraps its cards in a `GlassEffectContainer` so they share one material on iOS 26. Navigation-bar buttons
+  keep the system's own glass; adding `ledgerGlassCircle` to a toolbar button draws a second ring around it.
+- `ledgerHeroPanel` — the Profile's name area and statistics panel: tinted glass with the app's hairline edge,
+  elevated above the page; the same shape and edge in a system material on iOS 17 through 25.
 - `FilterChip` — a choice that is on says so with a checkmark as well as a fill.
 - `ListStatusHeader` — a status group's heading, with its count and its collapsed state.
+
+Glass is for controls and cards that float above a page, never for long-form reading surfaces: summaries, biographies,
+lists of rows and settings groups keep the flat canvas so text stays the subject. Every glass surface has a material
+or bordered fallback on iOS 17 through 25, so a downgrade in appearance never changes a layout or a touch target.
 
 An empty state is the system's `ContentUnavailableView`, drawn through `LedgerEmpty`, so every page states it
 the same way: what is missing, one line of why, and the step out of it (the catalog, the search cleared, Clear

@@ -710,6 +710,10 @@ struct LedgerFailureBar: View {
 }
 
 extension View {
+    /// The app's primary action: the ledger's own capsule, with its label in
+    /// `Color.primary` so it stays readable in both appearances and at every
+    /// accent. The system's `.glassProminent` fills solid white under the White
+    /// accent in dark mode, which left a full-width bar with no readable label.
     func ledgerProminentButton() -> some View {
         buttonStyle(LedgerPrimaryButtonStyle())
     }
@@ -748,9 +752,49 @@ extension View {
         }
     }
 
-    /// A panel's corner is the one radius the app uses for a card, so a panel, a
-    /// sort group and a notice line up instead of meeting at 12, 14 and 16.
-    func ledgerPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
+    /// A small control that floats over a page: a status button on a title
+    /// page or a facet chip. Native glass on iOS 26, the ledger's material and
+    /// hairline below it, with no layout change between the two.
+    @ViewBuilder
+    func ledgerControlGlass(capsule: Bool = false) -> some View {
+        modifier(LedgerControlGlass(capsule: capsule))
+    }
+}
+
+/// A small floating control's surface, shared by the title page's status
+/// buttons and facet chips. One shape per use keeps their edges in step.
+struct LedgerControlGlass: ViewModifier {
+    var capsule = false
+    private var radius: CGFloat { capsule ? 100 : LedgerLayout.panelRadius }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            if capsule {
+                content.glassEffect(.regular.interactive(), in: .capsule)
+            } else {
+                content.glassEffect(.regular.interactive(), in: .rect(cornerRadius: radius))
+            }
+        } else {
+            content
+                .background(Palette.surface, in: .rect(cornerRadius: radius))
+                .overlay {
+                    RoundedRectangle(cornerRadius: radius)
+                        .strokeBorder(Palette.hairline)
+                        .allowsHitTesting(false)
+                }
+        }
+    }
+}
+
+extension View {
+/// Every panel in the app shares one radius and one surface, so a card, a sort
+/// group and a notice line up instead of meeting at 12, 14 and 16. On iOS 26
+/// the panel itself is glass; earlier systems keep the shape in a material.
+@ViewBuilder
+func ledgerPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
+    if #available(iOS 26.0, *) {
+        glassEffect(.regular, in: .rect(cornerRadius: radius))
+    } else {
         background(.thinMaterial, in: .rect(cornerRadius: radius))
             .overlay {
                 RoundedRectangle(cornerRadius: radius)
@@ -758,16 +802,40 @@ extension View {
                     .allowsHitTesting(false)
             }
     }
+}
 
-    /// The panel behind a notice: the copy a screen keeps while the provider is
-    /// down, or a section that could not be loaded. It is the app's one panel,
-    /// so a notice and a card are the same surface instead of a flat fill set
-    /// against a material.
-    func ledgerNoticePanel() -> some View {
-        padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .ledgerPanel()
+/// The Profile's two hero cards: a stronger glass than the app's ordinary
+/// panel, with the same hairline edge, so the name area and the statistics read
+/// as elevated surfaces on a dark canvas. Below iOS 26 the same shape is drawn
+/// in a system material with that edge, so nothing about the layout changes.
+@ViewBuilder
+func ledgerHeroPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
+    if #available(iOS 26.0, *) {
+        glassEffect(.regular.tint(Palette.surface.opacity(0.6)), in: .rect(cornerRadius: radius))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(Palette.hairline)
+                    .allowsHitTesting(false)
+            }
+    } else {
+        background(.regularMaterial, in: .rect(cornerRadius: radius))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(Palette.hairline)
+                    .allowsHitTesting(false)
+            }
     }
+}
+
+/// The panel behind a notice: the copy a screen keeps while the provider is
+/// down, or a section that could not be loaded. It is the app's one panel,
+/// so a notice and a card are the same surface instead of a flat fill set
+/// against a material.
+func ledgerNoticePanel() -> some View {
+    padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .ledgerPanel()
+}
 }
 
 private struct LedgerPrimaryButtonStyle: ButtonStyle {
@@ -1189,7 +1257,17 @@ struct AccountScreen: View {
     /// Every Profile toggle, read once and refreshed when Settings writes one.
     @State private var preferences = ProfilePreferences()
 
+    @ViewBuilder
     var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: LedgerLayout.gap) { content }
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LedgerLayout.sectionGap) {
                 if let account = store.account {
@@ -1849,7 +1927,7 @@ private struct ProfileStatsHeader: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .ledgerPanel()
+        .ledgerHeroPanel()
         .padding(.horizontal, LedgerLayout.inset)
     }
 
@@ -1975,6 +2053,7 @@ private struct ProfileStatistics: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    .modifier(LedgerControlGlass())
                 }
                 ProfileStatisticsSection(kind: kind, stats: details)
             }
@@ -1999,7 +2078,7 @@ private struct ProfileStatistics: View {
         .tint(Color(uiColor: .secondaryLabel))
         .padding(.horizontal, 16)
         .padding(.vertical, 2)
-        .ledgerPanel()
+        .ledgerHeroPanel()
     }
 
     private func headline(kind: Kind, details: ProfileMediaStats) -> String {
