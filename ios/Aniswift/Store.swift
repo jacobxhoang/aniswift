@@ -320,13 +320,17 @@ final class Store {
     /// Keeps an answer for the next screen that asks the same question.
     func remember(_ page: Page<Title>, key: String) { catalogAnswers[key] = page }
 
+    func restoreListSnapshot(_ cache: ListCache) {
+        account = cache.account
+        savedLists = cache.lists
+        entries = cache.lists.mapValues { Self.index($0.items) }
+    }
+
     func restore(cache: ListCache? = ListCache.read()) async {
         guard api.hasSession else { checking = false; return }
         if let cache {
-            account = cache.account
+            restoreListSnapshot(cache)
             organization = readOrganization(for: cache.account)
-            savedLists = cache.lists
-            entries = cache.lists.mapValues { Self.index($0.items) }
             restoreFriendFeed(for: cache.account)
             checking = false
             // The widgets read the file, not the app, so a saved list is written

@@ -378,6 +378,7 @@ struct ListsScreen: View {
                                 }
                             }
                     }
+                    .accessibilityValue(isFiltering ? "Filters active" : "All entries")
                     // A hardware keyboard opens the sheet as well: the sort and
                     // the filters used to be reachable by pointer alone.
                     .keyboardShortcut("f", modifiers: [.command, .shift])
@@ -645,6 +646,7 @@ struct ListsScreen: View {
                 link
             }
         }
+        .accessibilityIdentifier("list-entry-\(item.id)")
         .listRowInsets(EdgeInsets(top: 4, leading: rowInset, bottom: 4, trailing: rowInset))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
