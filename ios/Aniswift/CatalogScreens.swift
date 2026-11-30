@@ -411,12 +411,10 @@ struct ListsScreen: View {
             listPageError = nil
         }
         .refreshable {
-            // A list syncs every page of itself, so the gesture starts the read
-            // and returns: the rows arrive as each page lands, with the list's
-            // own "reading" count on the group headers, instead of holding the
-            // spinner for as long as fifty requests take.
             Task { await store.loadLists(force: true) }
             listPageError = nil
+            // Give the pull gesture a visible acknowledgment while pages sync in the background.
+            try? await Task.sleep(for: .milliseconds(500))
         }
         // A removal or a step is a swipe and an Undo, not a question: the row
         // waits in the bar for a few seconds, then the change stands.
