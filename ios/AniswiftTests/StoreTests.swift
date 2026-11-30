@@ -16,6 +16,7 @@ private final class StubAPI: APIClient {
     var failure: Error?
     /// The English names a batch answers, by MAL id. A missing key answers
     /// nothing, like a title whose batch did not name it.
+    var beforeTitleNames: (() async throws -> Void)?
     var titleNameAnswer: [Int: String] = [:]
     /// Every batch a screen asked for, so the batching itself can be checked.
     private(set) var titleNameRequests: [(kind: Kind, ids: [Int])] = []
@@ -31,7 +32,10 @@ private final class StubAPI: APIClient {
         try JSONDecoder().decode(Fields.self, from: Data(json.utf8))
     }
 
-    func session() async throws -> Account? { account }
+    func session() async throws -> Account? {
+        if let failure { throw failure }
+        return account
+    }
 
     func signIn(clientID: String) async throws -> Account { account }
 
@@ -82,6 +86,10 @@ private final class StubAPI: APIClient {
     }
 
     func titleNames(_ ids: [Int], kind: Kind) async -> [Int: String] {
+        if let hook = beforeTitleNames {
+            beforeTitleNames = nil
+            do { try await hook() } catch { Issue.record("Edit during name lookup failed: \(error)") }
+        }
         titleNameRequests.append((kind, ids))
         let answer = titleNameAnswer.filter { ids.contains($0.key) }
         for (id, name) in answer { knownTitleNames["\(kind.rawValue)-\(id)"] = name }
@@ -144,6 +152,65 @@ struct StoreTests {
                                 fallback: ListChange(status: "watching", progress: 5, rating: 8),
                                 previous: restored)
         #expect(updated.isRestarting == true)
+    }
+
+    @Test("Tracking survives a failed edit and an offline relaunch for both media types")
+    func trackingSurvivesDisconnect() async throws {
+        let api = StubAPI()
+        let store = Store(api: api)
+        store.account = api.account
+        let fields = try StubAPI.fields(#"{"mal_id":42,"title":"Example"}"#)
+        var snapshots: [Kind: SavedList] = [:]
+        for kind in Kind.allCases {
+            let item = try #require(Title(fields, kind: kind))
+            let added = ListChange(status: kind == .anime ? "watching" : "reading", progress: 0, rating: 7)
+            try await store.change(item, added)
+            var advanced = added
+            advanced.progress = 1
+            try await store.change(item, advanced)
+            api.failure = URLError(.notConnectedToInternet)
+            do {
+                try await store.change(item, added)
+                Issue.record("An offline save unexpectedly succeeded")
+            } catch {
+                #expect(store.entries[kind]?[item.id]?.progress == 1)
+            }
+            api.failure = nil
+            try await store.change(item, added)
+            let rows = try #require(store.lists[kind])
+            #expect(rows.count == 1)
+            #expect(rows.first?.progress == 0)
+            snapshots[kind] = SavedList(items: rows, page: 1, more: false)
+        }
+        let data = try JSONEncoder().encode(ListCache(account: api.account, lists: snapshots))
+        let cache = try JSONDecoder().decode(ListCache.self, from: data)
+        api.failure = URLError(.notConnectedToInternet)
+        let reopened = Store(api: api)
+        await reopened.restore(cache: cache)
+        for kind in Kind.allCases {
+            let item = try #require(Title(fields, kind: kind))
+            #expect(reopened.lists[kind]?.count == 1)
+            #expect(reopened.entries[kind]?[item.id]?.progress == 0)
+            #expect(reopened.entries[kind]?[item.id]?.rating == 7)
+        }
+    }
+
+    @Test("A list refresh preserves an edit made during name resolution")
+    func editDuringNameResolution() async throws {
+        let api = StubAPI()
+        let store = Store(api: api)
+        store.account = api.account
+        let item = try title(17)
+        var remote = ListEntry(try StubAPI.fields(#"{"status":"watching","num_episodes_watched":1}"#), title: item)
+        api.listAnswer = { kind, _ in Page(items: kind == .anime ? [remote] : [], more: false) }
+        api.beforeTitleNames = {
+            let edit = ListChange(status: "watching", progress: 2, rating: 8)
+            try await store.change(item, edit)
+            remote = ListEntry(try StubAPI.fields("{}"), title: item, fallback: edit)
+        }
+        await store.loadLists(force: true)
+        #expect(store.entries[.anime]?[item.id]?.progress == 2)
+        #expect(store.lists[.anime]?.count == 1)
     }
 
     @Test("A saved progress change lands in the list")
@@ -433,8 +500,13 @@ struct WholeListTests {
 
         #expect(store.lists[.anime]?.count == 2)
         #expect(store.nextList[.anime] == 3)
-        // A page the reader can ask for again is not a failed sync.
+        let reported = await settle(store) { store.listFailures[.anime] != nil }
+        #expect(reported)
+        #expect(store.lastListSync(.anime) == nil)
+        api.listAnswer = { _, _ in Page(items: rows, more: false) }
+        await store.loadLists(force: true)
         #expect(store.listFailures[.anime] == nil)
+        #expect(store.lastListSync(.anime) != nil)
         ListCache.remove()
     }
 

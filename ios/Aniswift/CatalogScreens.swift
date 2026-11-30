@@ -187,6 +187,7 @@ struct ListsScreen: View {
     @State private var listPageError: String?
     /// The change the list has just made, held for a few seconds so the bar can
     /// take it back: a removal and a step both answer Undo now.
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @State private var undo: ListUndo?
     @State private var saving: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -262,7 +263,15 @@ struct ListsScreen: View {
     }
 
     private var list: some View {
-        List {
+        let filteredEntries = entries
+        return List {
+            if store.account != nil, store.lists[kind] != nil {
+                syncStatus
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
             if store.checking {
                 ProgressView("Checking session").listRowBackground(Color.clear)
             } else if store.account == nil {
@@ -308,7 +317,7 @@ struct ListsScreen: View {
                 .listRowSeparator(.hidden)
             } else {
                 ForEach(kind.statuses, id: \.self) { status in
-                    let group = entries.filter { $0.status == status }
+                    let group = filteredEntries.filter { $0.status == status }
                     let matches = visibleEntries(group)
                     if !isNarrowed || !matches.isEmpty {
                         groupHeader(status, count: isNarrowed ? matches.count : group.count)
@@ -320,7 +329,7 @@ struct ListsScreen: View {
                         }
                     }
                 }
-                if isNarrowed && !hasSearchMatch(entries) && store.nextList[kind] == nil {
+                if isNarrowed && !hasSearchMatch(filteredEntries) && store.nextList[kind] == nil {
                     noMatches
                 }
                 if let page = store.nextList[kind] {
@@ -328,7 +337,7 @@ struct ListsScreen: View {
                         LedgerProblem(message: listPageError) { await loadListPage(page) }
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                    } else if !store.refreshingLists.contains(kind) {
+                    } else if !store.refreshingLists.contains(kind), store.listFailures[kind] == nil {
                         NextPageIndicator(label: "Loading entries", page: page) { await loadListPage(page) }
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
@@ -337,7 +346,7 @@ struct ListsScreen: View {
                 // The list says when it has read everything, so its last row is
                 // the end of the list rather than the point where the reading
                 // stopped. A narrowed or still-loading list makes no claim.
-                if store.nextList[kind] == nil, !isNarrowed, !store.refreshingLists.contains(kind) {
+                if store.nextList[kind] == nil, !isNarrowed, !store.listIsSyncing(kind), store.listFailures[kind] == nil {
                     Text("Every entry is in this list.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -401,7 +410,7 @@ struct ListsScreen: View {
         }
         .onChange(of: filter) { _, value in ListFilter.remember(value, kind: kind) }
         .scrollDismissesKeyboard(.interactively)
-        .prefetchingPosters(entries) { $0.title.image }
+        .prefetchingPosters(filteredEntries) { $0.title.image }
         // The airing rows name the episode that is really next once AniList's
         // schedule for them is in, so it is read in one request whenever the set
         // of airing titles changes.
@@ -420,26 +429,49 @@ struct ListsScreen: View {
         // waits in the bar for a few seconds, then the change stands.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let undo, undo.accountID == store.account?.id {
-                HStack(spacing: 12) {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
                     Text(undo.message)
                         .font(.subheadline)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
                     Button("Undo") { undoChange() }
                         .disabled(saving.contains(undo.entry.id))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.tint)
                         .frame(minHeight: 44)
-                        .accessibilityHint("Puts the row back the way it was")
+                        .accessibilityLabel("Undo change to \(displayName(undo.entry.title))")
                 }
                 .padding(.horizontal, LedgerLayout.inset)
                 .padding(.vertical, 4)
                 .modifier(LedgerGlassBar())
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
             }
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: undo?.id)
+    }
+
+    @ViewBuilder
+    private var syncStatus: some View {
+        if store.listIsSyncing(kind) {
+            Label("Syncing \(kind.label.lowercased()) list…", systemImage: "arrow.triangle.2.circlepath")
+        } else if let failure = store.listFailures[kind] {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Sync interrupted. \(failure)")
+                Button("Retry sync") { Task { await store.loadLists(force: true) } }
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: 44)
+            }
+        } else if store.nextList[kind] != nil {
+            Text("More entries available")
+        } else if let date = store.lastListSync(kind) {
+            Text("Last synced \(date, style: .relative) ago")
+        } else {
+            Text("Showing saved list")
+        }
     }
 
     /// What the tab says before MyAnimeList is connected: what will appear
@@ -570,6 +602,7 @@ struct ListsScreen: View {
         let link = NavigationLink(value: item.title) {
             HStack(alignment: .top, spacing: 8) {
                 Art(url: item.title.image, symbol: kind == .anime ? "film" : "book")
+                    .accessibilityHidden(true)
                     .frame(width: 80, height: 116)
                     .clipShape(.rect(cornerRadius: LedgerLayout.rowRadius))
                 VStack(alignment: .leading, spacing: 3) {
@@ -630,7 +663,7 @@ struct ListsScreen: View {
                     Label(kind == .anime ? "Episode" : "Chapter", systemImage: "plus")
                 }
                 .tint(Palette.progress)
-                .accessibilityLabel(kind == .anime ? "Add one episode" : "Add one chapter")
+                .accessibilityLabel("Add one \(kind == .anime ? "episode" : "chapter") to \(displayName(item.title))")
                 .disabled(saving.contains(item.id))
             }
         }
@@ -688,6 +721,7 @@ struct ListsScreen: View {
     /// row replaces the first, so the bar always describes what Undo takes back.
     private func hold(_ change: ListUndo) {
         undo = change
+        guard !voiceOverEnabled else { return }
         Task {
             try? await Task.sleep(for: .seconds(6))
             guard !Task.isCancelled, undo?.id == change.id else { return }

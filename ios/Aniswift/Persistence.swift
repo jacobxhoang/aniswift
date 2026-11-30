@@ -41,6 +41,7 @@ struct SavedList: Codable, Equatable {
     /// the list stops offering a page that would add nothing.
     var more: Bool
     var needsReconciliation = false
+    var lastSyncedAt: Date?
 }
 
 /// The next page of one friend's activity to read for the feed. A feed page
