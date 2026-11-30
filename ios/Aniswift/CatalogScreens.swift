@@ -162,8 +162,8 @@ struct ListFilter: Codable, Equatable {
 /// A change a list row has just made, kept for a few seconds so the bar can take
 /// it back. A removal and a step both answer Undo; only the removal did.
 private struct ListUndo {
-    /// The row the change touched, so a second change replaces the first.
-    let id: String
+    let id = UUID()
+    let accountID: Int
     /// What the bar reads.
     let message: String
     /// The row as it was, which the Undo sends back.
@@ -421,13 +421,14 @@ struct ListsScreen: View {
         // A removal or a step is a swipe and an Undo, not a question: the row
         // waits in the bar for a few seconds, then the change stands.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let undo {
+            if let undo, undo.accountID == store.account?.id {
                 HStack(spacing: 12) {
                     Text(undo.message)
                         .font(.subheadline)
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     Button("Undo") { undoChange() }
+                        .disabled(saving.contains(undo.entry.id))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.tint)
                         .frame(minHeight: 44)
@@ -651,36 +652,38 @@ struct ListsScreen: View {
         }
     }
 
-    private func update(_ item: ListEntry, change: ListChange?) {
-        guard saving.insert(item.id).inserted else { return }
+    private func update(_ item: ListEntry, change: ListChange?, onSuccess: @escaping () -> Void) {
+        guard let accountID = store.account?.id, saving.insert(item.id).inserted else { return }
         Task {
             defer { saving.remove(item.id) }
-            do { try await store.change(item.title, change) }
-            catch { store.handle(error) }
+            guard store.account?.id == accountID else { return }
+            do {
+                try await store.change(item.title, change)
+                if store.account?.id == accountID { onSuccess() }
+            } catch {
+                if store.account?.id == accountID { store.handle(error) }
+            }
         }
     }
 
-    /// A removal keeps the entry so the Undo can put it back exactly as it was.
     private func remove(_ item: ListEntry) {
-        hold(
-            ListUndo(
-                id: item.id, message: "Removed \(displayName(item.title))", entry: item,
-                restore: ListChange(status: item.status, progress: item.progress, rating: item.rating)))
-        update(item, change: nil)
+        guard let accountID = store.account?.id else { return }
+        update(item, change: nil) {
+            hold(ListUndo(accountID: accountID, message: "Removed \(displayName(item.title))",
+                          entry: item, restore: item.restorationChange))
+        }
     }
 
-    /// A step keeps the progress it started from, so a stray swipe is one tap
-    /// away from where it was instead of a number the reader has to remember.
     private func step(_ item: ListEntry) {
-        hold(
-            ListUndo(
-                id: item.id,
-                message: "\(displayName(item.title)) · \(item.progress + 1) \(kind.unit.lowercased())",
-                entry: item,
-                restore: ListChange(status: item.status, progress: item.progress, rating: item.rating)))
-        update(
-            item,
-            change: ListChange(status: item.status, progress: item.progress + 1, rating: item.rating))
+        guard let accountID = store.account?.id else { return }
+        let restore = ListChange(status: item.status, progress: item.progress, rating: item.rating)
+        var increment = restore
+        increment.progress += 1
+        update(item, change: increment) {
+            hold(ListUndo(accountID: accountID,
+                          message: "\(displayName(item.title)) · \(increment.progress) \(kind.unit.lowercased())",
+                          entry: item, restore: restore))
+        }
     }
 
     /// Keeps one change in the bar for six seconds. A second change to the same
@@ -695,10 +698,11 @@ struct ListsScreen: View {
     }
 
     private func undoChange() {
-        guard let undo else { return }
-        self.undo = nil
-        Haptics.success()
-        update(undo.entry, change: undo.restore)
+        guard let undo, undo.accountID == store.account?.id else { return }
+        update(undo.entry, change: undo.restore) {
+            if self.undo?.id == undo.id { self.undo = nil }
+            Haptics.success()
+        }
     }
 }
 
@@ -1593,6 +1597,7 @@ struct PosterResults: View {
     @State private var more = false
     @State private var loading = true
     @State private var failed = false
+    @State private var retryRefresh = false
     @State private var generation = UUID()
     @State private var activeRequest: String?
     @State private var visibleResult: String?
@@ -1603,13 +1608,15 @@ struct PosterResults: View {
     /// say why rather than guess at it.
     @State private var failureMessage: String?
 
-    private var requestKey: String { "\(kind.rawValue)-\(sort.rawValue)-\(query)" }
+    private var requestKey: String { answerKey }
     private var showsProducerRows: Bool { facet?.category.usesGenreIndex == false }
     /// What this screen asks for, named by the page it asks rather than by the
     /// kind alone: two studios share a kind, a sort and an empty search, so their
     /// answers are kept apart.
     private var answerKey: String {
-        "\(facet?.name ?? shelf?.rawValue ?? kind.rawValue)-\(sort.rawValue)-\(query)"
+        let source = facet.map { "facet:\($0.category):\($0.malID ?? 0):\($0.name)" }
+            ?? shelf.map { "shelf:\($0.rawValue)" } ?? "catalog"
+        return "\(kind.rawValue)-\(source)-\(sort.rawValue)-\(query)"
     }
 
     var body: some View {
@@ -1624,9 +1631,9 @@ struct PosterResults: View {
                 } else {
                     ForEach(titles) { SearchResultCard(title: $0) }
                 }
-                if failed, titles.isEmpty {
+                if failed {
                     LedgerProblem(message: failureMessage ?? "Could not load \(name.lowercased()).") {
-                        await load()
+                        await load(refresh: retryRefresh)
                     }
                 } else if more {
                     NextPageIndicator(label: "Loading more titles", page: page) {
@@ -1661,9 +1668,6 @@ struct PosterResults: View {
             // read as the page having broken rather than the pull.
             generation = UUID()
             visibleResult = nil
-            page = 1
-            more = false
-            failed = false
             await load(refresh: true)
         }
         .task(id: requestKey) {
@@ -1712,68 +1716,59 @@ struct PosterResults: View {
     }
 
     private func load(refresh: Bool = false) async {
-        let current = generation
+        let current = UUID()
+        generation = current
+        let requestedPage = refresh ? 1 : page
+        let cacheKey = "\(answerKey)-\(requestedPage)"
         loading = true
         failed = false
         defer { if current == generation { loading = false } }
 
         func request(_ force: Bool) async throws -> Page<Title> {
             if let shelf {
-                lastRequest = "shelf \(shelf.rawValue) · page \(page)"
-                return try await shelf.page(page, api: store.api, refresh: force)
+                lastRequest = "shelf \(shelf.rawValue) · page \(requestedPage)"
+                return try await shelf.page(requestedPage, api: store.api, refresh: force)
             }
             if let facet {
-                lastRequest = "\(facet.category.filter) · \(facet.name) · page \(page) · \(sort.rawValue)"
-                return try await facet.page(page, query: query, sort: sort, api: store.api, refresh: force)
+                lastRequest = "\(facet.category.filter) · \(facet.name) · page \(requestedPage) · \(sort.rawValue)"
+                return try await facet.page(requestedPage, query: query, sort: sort, api: store.api, refresh: force)
             }
             let filters = [
-                URLQueryItem(name: "page", value: String(page)),
+                URLQueryItem(name: "page", value: String(requestedPage)),
                 URLQueryItem(name: "q", value: query)
             ]
-            lastRequest = "\(kind.rawValue)?page=\(page)&q=\(query)"
+            lastRequest = "\(kind.rawValue)?page=\(requestedPage)&q=\(query)"
             return catalogPage(try await store.api.catalog(kind.rawValue, filters, refresh: force), kind: kind)
         }
 
-        do {
-            if page == 1, !query.isEmpty { try await Task.sleep(for: .milliseconds(300)) }
-            var result = try await request(refresh)
-            // A forced refresh that answers with nothing is asked once more
-            // through the cache before the page is reported empty: a studio or
-            // genre page pulled down used to lose every row it had.
-            if refresh, result.items.isEmpty {
-                result = try await request(false)
-            }
-            if !result.items.isEmpty {
-                store.remember(result, key: "\(answerKey)-\(page)")
-            }
-            // The rows are kept whatever happened to the view while they were in
-            // flight: a screen that was rebuilt mid-request was discarding the
-            // answer it had just been handed, which is how a studio page with
-            // dozens of titles settled on "No titles found".
+        func apply(_ result: Page<Title>) {
+            titles = unique(requestedPage == 1 ? result.items : titles + result.items)
+            page = requestedPage + 1
+            more = result.more
             if let asked = lastRequest, store.account != nil {
-                // The request stays with the diagnostic surface in About rather
-                // than in the empty state the reader sees.
                 store.lastCatalogRequest = asked + " · \(result.items.count) rows"
             }
-            titles = unique(titles + result.items)
-            page += 1
-            more = result.more
+        }
+
+        do {
+            if requestedPage == 1, !query.isEmpty { try await Task.sleep(for: .milliseconds(300)) }
+            var result = try await request(refresh)
+            guard !Task.isCancelled, current == generation else { return }
+            if refresh, result.items.isEmpty {
+                result = try await request(false)
+                guard !Task.isCancelled, current == generation else { return }
+            }
+            store.remember(result, key: cacheKey)
+            apply(result)
         } catch {
-            // A live request that fails is asked once more through the cache, on
-            // a refresh and on the first load alike: the answer that filled the
-            // page a moment ago is worth keeping when the provider stops
-            // answering, and only an empty cache is a failure the reader sees.
-            if let cached = try? await request(false), !cached.items.isEmpty {
-                titles = unique(titles + cached.items)
-                more = cached.more
-                page += 1
-                return
+            guard !Task.isCancelled, current == generation else { return }
+            if !refresh, let cached = store.catalogAnswer(cacheKey) {
+                apply(cached)
+            } else {
+                retryRefresh = refresh
+                failureMessage = plainMessage(error, fallback: "Could not load \(name.lowercased()).")
+                failed = true
             }
-            if !Task.isCancelled {
-                let said = (error as? APIError)?.message ?? error.localizedDescription
-                failureMessage = [said, lastRequest, API.lastFailure].compactMap { $0 }.joined(separator: " · ")
-            }
-            failed = true
         }
     }
 
@@ -1815,6 +1810,7 @@ struct CatalogBrowser: View {
     @State private var page = 1
     @State private var next = false
     @State private var activeQuery = UUID()
+    @State private var retryRefresh = false
     @State private var reload = 0
     @State private var loadedRequest: String?
 
@@ -1838,7 +1834,9 @@ struct CatalogBrowser: View {
                 }
                 if let message {
                     LedgerProblem(message: message) {
-                        if page == 1 { reload += 1 } else { await load(reset: false) }
+                        if retryRefresh { await load(reset: true, refresh: true) }
+                        else if page == 1 { reload += 1 }
+                        else { await load(reset: false) }
                     }
                 } else if next {
                     NextPageIndicator(label: "Loading more titles", page: page) {
@@ -1856,7 +1854,7 @@ struct CatalogBrowser: View {
                         // then the filters back to the top rated shelf.
                         if !search.isEmpty {
                             Button("Clear Search") { search = "" }
-                        } else {
+                        } else if kind == .anime && mode != .popular {
                             Button("Show Top Rated") { mode = .popular }
                         }
                     }
@@ -1914,10 +1912,16 @@ struct CatalogBrowser: View {
         activeQuery = request
         loading = true
         message = nil
-        if reset { page = 1; titles = []; next = false }
+        if reset && !refresh {
+            loadedRequest = nil
+            page = 1
+            titles = []
+            next = false
+        }
+        let requestedPage = reset ? 1 : page
         let selected = kind
         let query = searchTerm
-        var params = [URLQueryItem(name: "page", value: String(page))]
+        var params = [URLQueryItem(name: "page", value: String(requestedPage))]
         let path: String
         if !query.isEmpty {
             path = selected.rawValue
@@ -1941,12 +1945,13 @@ struct CatalogBrowser: View {
             }
             guard !Task.isCancelled, activeQuery == request else { return }
             let result = catalogPage(response, kind: selected)
-            titles = unique(titles + result.items)
+            titles = unique(reset ? result.items : titles + result.items)
             loadedRequest = key
             next = result.more
-            page += 1
+            page = requestedPage + 1
         } catch {
             if !Task.isCancelled && activeQuery == request {
+                retryRefresh = refresh
                 message = plainMessage(error, fallback: "Could not load the catalog.")
             }
         }

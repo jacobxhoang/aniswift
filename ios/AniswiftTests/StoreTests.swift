@@ -125,6 +125,27 @@ struct StoreTests {
         return try #require(Title(fields, kind: .anime))
     }
 
+    @Test("Undo removal restores the entry details and rewatch flag")
+    func removalRestoresDetails() throws {
+        let fields = try StubAPI.fields("""
+            {"status":"watching","num_episodes_watched":4,"score":8,"comments":"Watch again",
+             "num_times_rewatched":2,"start_date":"2025-01-01","finish_date":"2025-01-12","is_rewatching":true}
+            """)
+        let item = try title(1)
+        let original = ListEntry(fields, title: item)
+        let empty = try StubAPI.fields("{}")
+        let restored = ListEntry(empty, title: item, fallback: original.restorationChange)
+        #expect(restored.status == original.status)
+        #expect(restored.progress == 4)
+        #expect(restored.rating == 8)
+        #expect(restored.details == original.details)
+        #expect(restored.isRestarting == true)
+        let updated = ListEntry(empty, title: item,
+                                fallback: ListChange(status: "watching", progress: 5, rating: 8),
+                                previous: restored)
+        #expect(updated.isRestarting == true)
+    }
+
     @Test("A saved progress change lands in the list")
     func changeAppliesOptimistically() async throws {
         ListCache.remove()

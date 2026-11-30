@@ -302,13 +302,18 @@ struct ListEntry: Identifiable, Codable, Equatable {
     var isRestarting: Bool? = nil
     var id: String { title.id }
 
+    var restorationChange: ListChange {
+        ListChange(status: status, progress: progress, rating: rating,
+                   details: details?.changes(from: ListDetails()), restarts: isRestarting)
+    }
+
     init(_ fields: Fields, title: Title, fallback: ListChange? = nil, previous: ListEntry? = nil) {
         self.title = title
         status = fields.string("status") ?? fallback?.status ?? title.kind.statuses.last!
         progress = fields.read("num_episodes_watched", "num_chapters_read") ?? fallback?.progress ?? 0
         rating = fields.read("score") ?? fallback?.rating ?? 0
         updated = fields.string("updated_at") ?? Date().ISO8601Format()
-        isRestarting = fields.read("is_rewatching", "is_rereading") ?? fallback?.restarts
+        isRestarting = fields.read("is_rewatching", "is_rereading") ?? fallback?.restarts ?? previous?.isRestarting
 
         let prior = previous?.details ?? ListDetails()
         let count: Int? = fields.read("num_times_rewatched", "num_times_reread")
