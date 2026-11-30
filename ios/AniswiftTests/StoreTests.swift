@@ -110,7 +110,7 @@ private final class StubAPI: APIClient {
         throw APIError(status: 404, message: "No stack.")
     }
 
-    func titleReviews(_ title: Title, page: Int) async throws -> Page<TitleReview> {
+    func titleReviews(_ title: Title, page: Int, refresh: Bool) async throws -> Page<TitleReview> {
         Page(items: [], more: false)
     }
 }
