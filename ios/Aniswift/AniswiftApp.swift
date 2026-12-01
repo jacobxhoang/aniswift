@@ -2448,8 +2448,10 @@ extension View {
     func searchRecents(_ text: Binding<String>) -> some View {
         self
             .searchSuggestions {
-                ForEach(SearchRecents.values(), id: \.self) { term in
-                    Text(term).searchCompletion(term)
+                if text.wrappedValue.isEmpty {
+                    ForEach(SearchRecents.values(), id: \.self) { term in
+                        Text(term).searchCompletion(term)
+                    }
                 }
             }
             .onSubmit(of: .search) { SearchRecents.remember(text.wrappedValue) }

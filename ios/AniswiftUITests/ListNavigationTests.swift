@@ -3,6 +3,7 @@ import XCTest
 final class ListNavigationTests: XCTestCase {
     @MainActor
     func testBackKeepsTheFilteredListAndVisibleTitleAtLargeText() throws {
+        continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         var lists: [Any] = []
@@ -35,12 +36,16 @@ final class ListNavigationTests: XCTestCase {
             search.tap()
             search.typeText("Series")
             if app.keyboards.buttons["Search"].exists { app.keyboards.buttons["Search"].tap() }
-            let row = app.descendants(matching: .any)["list-entry-\(kind)-14"].firstMatch
-            for _ in 0..<16 {
-                if row.exists && row.isHittable { break }
-                app.swipeUp()
+            app.swipeUp(velocity: .slow)
+            app.swipeUp(velocity: .slow)
+            let visibleRows = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", "list-entry-\(kind)-"))
+                .allElementsBoundByIndex.filter { $0.isHittable }
+            guard let visible = visibleRows.dropFirst().first ?? visibleRows.first else {
+                XCTFail("No titles are accessible in the scrolled list: \(app.debugDescription)")
+                return
             }
-            XCTAssertTrue(row.isHittable)
+            let row = app.descendants(matching: .any)[visible.identifier].firstMatch
             row.tap()
             let back = app.navigationBars.buttons.element(boundBy: 0)
             XCTAssertTrue(back.waitForExistence(timeout: 8))
