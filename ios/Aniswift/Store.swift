@@ -320,12 +320,17 @@ final class Store {
     /// Keeps an answer for the next screen that asks the same question.
     func remember(_ page: Page<Title>, key: String) { catalogAnswers[key] = page }
 
-    func restore() async {
+    func restoreListSnapshot(_ cache: ListCache) {
+        account = cache.account
+        savedLists = cache.lists
+        entries = cache.lists.mapValues { Self.index($0.items) }
+    }
+
+    func restore(cache: ListCache? = ListCache.read()) async {
         guard api.hasSession else { checking = false; return }
-        if let cache = ListCache.read() {
-            account = cache.account
+        if let cache {
+            restoreListSnapshot(cache)
             organization = readOrganization(for: cache.account)
-            savedLists = cache.lists
             restoreFriendFeed(for: cache.account)
             checking = false
             // The widgets read the file, not the app, so a saved list is written
@@ -454,12 +459,17 @@ final class Store {
         message = plainMessage(error, fallback: "Could not finish that request.")
     }
 
+    func listIsSyncing(_ kind: Kind) -> Bool {
+        pendingListLoads.contains(kind) || refreshingLists.contains(kind) || pagingLists.contains(kind)
+    }
+
+    func lastListSync(_ kind: Kind) -> Date? { savedLists[kind]?.lastSyncedAt }
+
     func loadLists(force: Bool = false) async {
         let generation = accountGeneration
-        let pending = Kind.allCases.filter { force || savedLists[$0] == nil }
+        let pending = Kind.allCases.filter { !pendingListLoads.contains($0) && (force || savedLists[$0] == nil) }
         guard !pending.isEmpty else { return }
         pendingListLoads.formUnion(pending)
-        defer { if accountGeneration == generation { pendingListLoads.subtract(pending) } }
         for kind in pending {
             guard accountGeneration == generation else { return }
             defer { if accountGeneration == generation { pendingListLoads.remove(kind) } }
@@ -471,7 +481,7 @@ final class Store {
             }
             catch {
                 // A list refresh cancelled by navigation is not a failure worth alerting.
-                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                guard !Task.isCancelled, !(error is CancellationError) else { continue }
                 if accountGeneration == generation {
                     listFailures[kind] = failureMessage(error)
                     if (error as? APIError)?.status == 401 || savedLists[kind] == nil {
@@ -506,7 +516,8 @@ final class Store {
                     // every row shows its English title as it is drawn.
                     await resolveNames(in: items.map(\.title))
                     guard accountGeneration == generation else { return }
-                    updateList(kind, SavedList(items: unique(items), page: page, more: result.more))
+                    guard listRevisions[kind, default: 0] == revision else { break }
+                    publishListPage(kind, items: unique(items), page: page, more: result.more)
                     return
                 }
                 page += 1
@@ -533,8 +544,8 @@ final class Store {
         guard accountGeneration == generation, listRevisions[kind, default: 0] == revision else { return }
         let previous = savedLists[kind]?.items ?? []
         await resolveNames(in: result.items.map(\.title))
-        guard accountGeneration == generation else { return }
-        updateList(kind, SavedList(items: unique(previous + result.items), page: page, more: result.more))
+        guard accountGeneration == generation, listRevisions[kind, default: 0] == revision else { return }
+        publishListPage(kind, items: unique(previous + result.items), page: page, more: result.more)
     }
 
     /// Reads every page a list has left, once its first page has been drawn:
@@ -553,7 +564,15 @@ final class Store {
         {
             pages += 1
             let before = savedLists[kind]?.items.count ?? 0
-            do { try await loadList(kind, page: page) } catch { return }
+            do {
+                try await loadList(kind, page: page)
+            } catch {
+                guard accountGeneration == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+                listFailures[kind] = failureMessage(error)
+                if (error as? APIError)?.status == 401 { handle(error) }
+                return
+            }
+            guard accountGeneration == generation, savedLists[kind]?.page == page else { return }
             // A page that moved the list nowhere ends the run and stops the list
             // offering that page: a provider that keeps reporting another page
             // while repeating the rows it already sent would otherwise spend the
@@ -561,6 +580,7 @@ final class Store {
             guard (savedLists[kind]?.items.count ?? 0) > before else {
                 if var snapshot = savedLists[kind], snapshot.more {
                     snapshot.more = false
+                    snapshot.lastSyncedAt = .now
                     updateList(kind, snapshot)
                 }
                 return
@@ -616,10 +636,14 @@ final class Store {
         return (try? JSONDecoder().decode(ListOrganization.self, from: data)) ?? ListOrganization()
     }
 
+    private func publishListPage(_ kind: Kind, items: [ListEntry], page: Int, more: Bool) {
+        listFailures[kind] = nil
+        updateList(kind, SavedList(items: items, page: page, more: more,
+                                   lastSyncedAt: more ? savedLists[kind]?.lastSyncedAt : .now))
+    }
+
     private func updateList(_ kind: Kind, _ snapshot: SavedList) {
         guard let account else { return }
-        // Reaching here means the provider answered, so an earlier failure is stale.
-        listFailures[kind] = nil
         guard savedLists[kind] != snapshot else { return }
         savedLists[kind] = snapshot
         entries[kind] = Self.index(snapshot.items)

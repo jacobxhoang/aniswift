@@ -132,7 +132,7 @@ protocol APIClient: AnyObject {
 
     func interestStacks(for title: Title, page: Int, refresh: Bool) async throws -> Page<InterestStack>
     func stackDetail(_ id: Int) async throws -> StackDetail
-    func titleReviews(_ title: Title, page: Int) async throws -> Page<TitleReview>
+    func titleReviews(_ title: Title, page: Int, refresh: Bool) async throws -> Page<TitleReview>
 }
 
 @MainActor
@@ -875,7 +875,7 @@ extension API {
         return detail
     }
 
-    func titleReviews(_ title: Title, page: Int) async throws -> Page<TitleReview> {
+    func titleReviews(_ title: Title, page: Int, refresh: Bool) async throws -> Page<TitleReview> {
         let path = "\(title.kind.rawValue)/\(title.malID)/reviews"
         let response = try await catalog(
             path,
@@ -883,7 +883,7 @@ extension API {
                 URLQueryItem(name: "page", value: String(page)),
                 URLQueryItem(name: "spoilers", value: "true"),
                 URLQueryItem(name: "preliminary", value: "true"),
-            ], refresh: false)
+            ], refresh: refresh)
         let data: Fields? = response.read("data")
         guard let rows: [Fields] = response.read("data") ?? data?.read("reviews", "items") else {
             throw APIError(status: 0, message: "Could not load reviews.")

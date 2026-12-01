@@ -20,6 +20,7 @@
 		A00000000000000000000042 /* Kingfisher in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000041 /* Kingfisher */; };
 		A00000000000000000000044 /* Kingfisher-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000043 /* Kingfisher-LICENSE.txt */; };
 		A00000000000000000000053 /* DecodingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000050 /* DecodingTests.swift */; };
+		A00000000000000000000153 /* ListNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000150 /* ListNavigationTests.swift */; };
 		A00000000000000000000054 /* TitleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000051 /* TitleTests.swift */; };
 		A00000000000000000000055 /* ActivityDateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000052 /* ActivityDateTests.swift */; };
 		A00000000000000000000062 /* Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000061 /* Persistence.swift */; };
@@ -39,6 +40,13 @@
 			remoteInfo = AniswiftWidgetExtension;
 		};
 		A00000000000000000000060 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A00000000000000000000008 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A00000000000000000000007;
+			remoteInfo = Aniswift;
+		};
+		A00000000000000000000160 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = A00000000000000000000008 /* Project object */;
 			proxyType = 1;
@@ -78,9 +86,11 @@
 		A00000000000000000000038 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
 		A00000000000000000000043 /* Kingfisher-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Kingfisher-LICENSE.txt"; sourceTree = "<group>"; };
 		A00000000000000000000050 /* DecodingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecodingTests.swift; sourceTree = "<group>"; };
+		A00000000000000000000150 /* ListNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListNavigationTests.swift; sourceTree = "<group>"; };
 		A00000000000000000000051 /* TitleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitleTests.swift; sourceTree = "<group>"; };
 		A00000000000000000000052 /* ActivityDateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityDateTests.swift; sourceTree = "<group>"; };
 		A00000000000000000000056 /* AniswiftTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = AniswiftTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000156 /* AniswiftUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = AniswiftUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000061 /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
 		A00000000000000000000063 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A00000000000000000000065 /* StoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTests.swift; sourceTree = "<group>"; };
@@ -113,6 +123,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A0000000000000000000015A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -132,6 +149,7 @@
 			children = (
 				A00000000000000000000002 /* Aniswift */,
 				A00000000000000000000057 /* AniswiftTests */,
+				A00000000000000000000157 /* AniswiftUITests */,
 				A00000000000000000000003 /* Products */,
 				64F5D21E89F0B7D08DBF2B0F /* AniswiftWidgetExtension */,
 			);
@@ -163,6 +181,7 @@
 			children = (
 				A00000000000000000000011 /* Aniswift.app */,
 				A00000000000000000000056 /* AniswiftTests.xctest */,
+				A00000000000000000000156 /* AniswiftUITests.xctest */,
 				1FE80425AB210E4477EBFEF2 /* AniswiftWidgetExtension.appex */,
 			);
 			name = Products;
@@ -179,6 +198,14 @@
 				A00000000000000000000069 /* StackLinkTests.swift */,
 			);
 			path = AniswiftTests;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000157 /* AniswiftUITests */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000150 /* ListNavigationTests.swift */,
+			);
+			path = AniswiftUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -243,6 +270,24 @@
 			productReference = A00000000000000000000056 /* AniswiftTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		A00000000000000000000158 /* AniswiftUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A0000000000000000000015C /* Build configuration list for PBXNativeTarget "AniswiftUITests" */;
+			buildPhases = (
+				A00000000000000000000159 /* Sources */,
+				A0000000000000000000015A /* Frameworks */,
+				A0000000000000000000015B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A0000000000000000000015F /* PBXTargetDependency */,
+			);
+			name = AniswiftUITests;
+			productName = AniswiftUITests;
+			productReference = A00000000000000000000156 /* AniswiftUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -271,6 +316,7 @@
 			targets = (
 				A00000000000000000000007 /* Aniswift */,
 				A00000000000000000000058 /* AniswiftTests */,
+				A00000000000000000000158 /* AniswiftUITests */,
 				9A7875D328F1D5131FB268BD /* AniswiftWidgetExtension */,
 			);
 		};
@@ -288,6 +334,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A0000000000000000000005B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A0000000000000000000015B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -333,6 +386,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A00000000000000000000159 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A00000000000000000000153 /* ListNavigationTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A5E3382FA6AECF60AC8E5315 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -354,6 +415,11 @@
 			isa = PBXTargetDependency;
 			target = A00000000000000000000007 /* Aniswift */;
 			targetProxy = A00000000000000000000060 /* PBXContainerItemProxy */;
+		};
+		A0000000000000000000015F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A00000000000000000000007 /* Aniswift */;
+			targetProxy = A00000000000000000000160 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -492,6 +558,24 @@
 			};
 			name = Debug;
 		};
+		A0000000000000000000015D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.aniswift.iosUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Aniswift;
+			};
+			name = Debug;
+		};
 		A0000000000000000000005E /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -505,6 +589,22 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Aniswift.app/Aniswift";
+			};
+			name = Release;
+		};
+		A0000000000000000000015E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.aniswift.iosUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Aniswift;
 			};
 			name = Release;
 		};
@@ -543,6 +643,15 @@
 			buildConfigurations = (
 				A0000000000000000000005D /* Debug */,
 				A0000000000000000000005E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A0000000000000000000015C /* Build configuration list for PBXNativeTarget "AniswiftUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A0000000000000000000015D /* Debug */,
+				A0000000000000000000015E /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

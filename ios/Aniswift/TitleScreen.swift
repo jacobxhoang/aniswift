@@ -987,7 +987,7 @@ struct TitleScreen: View {
     /// Retries just the reviews, so a failed section does not reload the page.
     private func loadReviews() async {
         do {
-            let page = try await store.api.titleReviews(title, page: 1)
+            let page = try await store.api.titleReviews(title, page: 1, refresh: false)
             guard !Task.isCancelled else { return }
             reviews = page
             reviewsUnavailable = false
@@ -1096,7 +1096,7 @@ struct TitleScreen: View {
     private func loadReviewsIfWanted(_ wanted: Bool) async -> (page: Page<TitleReview>?, failure: Error?) {
         guard wanted else { return (nil, nil) }
         do {
-            return (try await store.api.titleReviews(title, page: 1), nil)
+            return (try await store.api.titleReviews(title, page: 1, refresh: false), nil)
         } catch {
             return (nil, error)
         }
@@ -1802,7 +1802,8 @@ struct TitleStacksScreen: View {
     let title: Title
     @State private var stacks: [InterestStack]
     @State private var nextPage: Int?
-    @State private var loadingPage: Int?
+    @State private var activeRequest: UUID?
+    @State private var retryRefresh = false
     @State private var failed = false
 
     init(title: Title, firstPage: Page<InterestStack>? = nil) {
@@ -1821,15 +1822,14 @@ struct TitleStacksScreen: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if let nextPage {
-                    if failed {
-                        LedgerProblem(message: "Could not load more stacks.") { await load(nextPage) }
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        NextPageIndicator(label: "Loading more stacks", page: nextPage) {
-                            await load(nextPage)
-                        }
+                if failed {
+                    LedgerProblem(message: "Could not load interest stacks.") {
+                        await load(refresh: retryRefresh)
                     }
+                } else if let nextPage {
+                    NextPageIndicator(label: "Loading more stacks", page: nextPage) { await load() }
+                } else if stacks.isEmpty {
+                    ContentUnavailableView("No interest stacks yet", systemImage: "square.stack")
                 }
             }
             .padding(LedgerLayout.inset)
@@ -1837,28 +1837,25 @@ struct TitleStacksScreen: View {
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle("Interest Stacks")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable {
-            loadingPage = nil
-            failed = false
-            stacks = []
-            nextPage = 1
-            await load(1)
-        }
+        .refreshable { await load(refresh: true) }
     }
 
-    private func load(_ page: Int) async {
-        guard loadingPage == nil else { return }
-        loadingPage = page
-        defer { loadingPage = nil }
+    private func load(refresh: Bool = false) async {
+        guard refresh || activeRequest == nil, let page = refresh ? 1 : nextPage else { return }
+        let request = UUID()
+        activeRequest = request
+        defer { if activeRequest == request { activeRequest = nil } }
         do {
-            let result = try await store.api.interestStacks(for: title, page: page, refresh: false)
-            guard !Task.isCancelled else { return }
-            stacks = unique(stacks + result.items)
+            let result = try await store.api.interestStacks(for: title, page: page, refresh: refresh)
+            guard !Task.isCancelled, request == activeRequest else { return }
+            stacks = unique(page == 1 ? result.items : stacks + result.items)
             nextPage = result.more ? page + 1 : nil
             failed = false
         } catch {
             // Keep the page indicator so the retry can ask for the same page again.
-            if !Task.isCancelled { failed = true }
+            guard !Task.isCancelled, request == activeRequest else { return }
+            retryRefresh = refresh
+            failed = true
         }
     }
 }
@@ -1869,7 +1866,8 @@ struct TitleReviewsScreen: View {
     let title: Title
     @State private var reviews: [TitleReview]
     @State private var nextPage: Int?
-    @State private var loading = false
+    @State private var activeRequest: UUID?
+    @State private var retryRefresh = false
     @State private var failed = false
 
     init(title: Title, firstPage: Page<TitleReview>?) {
@@ -1903,7 +1901,7 @@ struct TitleReviewsScreen: View {
                 }
 
                 if failed {
-                    LedgerProblem(message: "Could not load reviews.") { await load() }
+                    LedgerProblem(message: "Could not load reviews.") { await load(refresh: retryRefresh) }
                         .padding(.top, 14)
                 } else if let nextPage {
                     NextPageIndicator(label: "Loading reviews", page: nextPage) { await load() }
@@ -1922,12 +1920,7 @@ struct TitleReviewsScreen: View {
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle("Reviews")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable {
-            failed = false
-            reviews = []
-            nextPage = 1
-            await load()
-        }
+        .refreshable { await load(refresh: true) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Link(destination: title.malURL.appending(path: "_/reviews")) {
@@ -1937,18 +1930,21 @@ struct TitleReviewsScreen: View {
         }
     }
 
-    private func load() async {
-        guard let page = nextPage, !loading else { return }
-        loading = true
-        failed = false
-        defer { loading = false }
+    private func load(refresh: Bool = false) async {
+        guard refresh || activeRequest == nil, let page = refresh ? 1 : nextPage else { return }
+        let request = UUID()
+        activeRequest = request
+        defer { if activeRequest == request { activeRequest = nil } }
         do {
-            let result = try await store.api.titleReviews(title, page: page)
-            guard !Task.isCancelled else { return }
-            reviews = unique(reviews + result.items)
+            let result = try await store.api.titleReviews(title, page: page, refresh: refresh)
+            guard !Task.isCancelled, request == activeRequest else { return }
+            reviews = unique(page == 1 ? result.items : reviews + result.items)
+            failed = false
             nextPage = result.more ? page + 1 : nil
         } catch {
-            if !Task.isCancelled { failed = true }
+            guard !Task.isCancelled, request == activeRequest else { return }
+            retryRefresh = refresh
+            failed = true
         }
     }
 }
