@@ -172,6 +172,30 @@ private struct ListUndo {
     let restore: ListChange
 }
 
+private struct ListRefreshBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var atTrailingEdge = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let segment = width / 3
+            ZStack(alignment: .leading) {
+                Capsule().fill(.secondary.opacity(0.2))
+                Capsule().fill(.tint)
+                    .frame(width: segment)
+                    .offset(x: reduceMotion ? segment : (atTrailingEdge ? width - segment : 0))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                               value: atTrailingEdge)
+            }
+        }
+        .frame(height: 4)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+        .onAppear { atTrailingEdge = true }
+    }
+}
+
 struct ListsScreen: View {
     @Environment(Store.self) private var store
     /// The next-episode schedules AniList has published for the airing rows.
@@ -185,6 +209,7 @@ struct ListsScreen: View {
     @State private var showingFilter = false
     @State private var paging = false
     @State private var listPageError: String?
+    @State private var acknowledgingRefresh = false
     /// The change the list has just made, held for a few seconds so the bar can
     /// take it back: a removal and a step both answer Undo now.
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
@@ -396,10 +421,7 @@ struct ListsScreen: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        Task {
-                            await store.loadLists(force: true)
-                            listPageError = nil
-                        }
+                        Task { await refreshList() }
                     } label: {
                         if store.refreshingLists.contains(kind) {
                             ProgressView()
@@ -431,11 +453,11 @@ struct ListsScreen: View {
             query = ""
             listPageError = nil
         }
-        .refreshable {
-            Task { await store.loadLists(force: true) }
-            listPageError = nil
-            // Give the pull gesture a visible acknowledgment while pages sync in the background.
-            try? await Task.sleep(for: .milliseconds(500))
+        .refreshable { await refreshList() }
+        .overlay(alignment: .top) {
+            if store.account != nil && (acknowledgingRefresh || store.listIsSyncing(kind)) {
+                ListRefreshBar()
+            }
         }
         // A removal or a step is a swipe and an Undo, not a question: the row
         // waits in the bar for a few seconds, then the change stands.
@@ -464,6 +486,15 @@ struct ListsScreen: View {
             }
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: undo?.id)
+    }
+
+    private func refreshList() async {
+        guard !acknowledgingRefresh else { return }
+        acknowledgingRefresh = true
+        defer { acknowledgingRefresh = false }
+        listPageError = nil
+        Task { await store.loadLists(force: true) }
+        try? await Task.sleep(for: .milliseconds(500))
     }
 
     @ViewBuilder
