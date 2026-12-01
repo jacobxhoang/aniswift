@@ -57,6 +57,9 @@ final class ListNavigationTests: XCTestCase {
                 app.swipeDown()
             }
             XCTAssertEqual(search.value as? String, "Series")
+            // Active search owns the navigation bar, including its Close button.
+            if !filter.exists { app.buttons["Close"].tap() }
+            XCTAssertTrue(filter.waitForExistence(timeout: 5))
             XCTAssertEqual(filter.value as? String, "Filters active")
         }
     }
