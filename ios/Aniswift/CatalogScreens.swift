@@ -188,9 +188,10 @@ private struct ListRefreshBar: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
                                value: atTrailingEdge)
             }
+            .frame(width: width, alignment: .leading)
+            .clipShape(Capsule())
         }
         .frame(height: 4)
-        .accessibilityHidden(true)
         .allowsHitTesting(false)
         .onAppear { atTrailingEdge = true }
     }
@@ -293,7 +294,7 @@ struct ListsScreen: View {
         let showsTimestamp = hasList && !store.listIsSyncing(kind) && store.listFailures[kind] == nil
             && store.nextList[kind] == nil && store.lastListSync(kind) != nil
         return List {
-            if hasList && !showsTimestamp {
+            if hasList && !showsTimestamp && !store.listIsSyncing(kind) {
                 syncStatus
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -458,9 +459,14 @@ struct ListsScreen: View {
             listPageError = nil
         }
         .refreshable { await refreshList() }
-        .overlay(alignment: .top) {
+        .safeAreaInset(edge: .top, spacing: 0) {
             if store.account != nil && (acknowledgingRefresh || store.listIsSyncing(kind)) {
                 ListRefreshBar()
+                    .padding(.horizontal, rowInset)
+                    .frame(maxWidth: .infinity)
+                    .background(Palette.background)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Refreshing list")
             }
         }
         // A removal or a step is a swipe and an Undo, not a question: the row
@@ -503,9 +509,7 @@ struct ListsScreen: View {
 
     @ViewBuilder
     private var syncStatus: some View {
-        if store.listIsSyncing(kind) {
-            Label("Syncing \(kind.label.lowercased()) list…", systemImage: "arrow.triangle.2.circlepath")
-        } else if let failure = store.listFailures[kind] {
+        if let failure = store.listFailures[kind] {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Sync interrupted. \(failure)")
                 Button("Retry sync") { Task { await store.loadLists(force: true) } }
