@@ -385,12 +385,16 @@ struct ListsScreen: View {
                 }
             }
             if showsTimestamp, let date = store.lastListSync(kind) {
-                Text("Last synced \(date, style: .relative) ago")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                TimelineView(.periodic(from: .now, by: 60)) { _ in
+                    Text("Last synced \(date.formatted(.relative(presentation: .named)))")
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
         }
         .listStyle(.plain)
