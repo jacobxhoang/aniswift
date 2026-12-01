@@ -264,8 +264,11 @@ struct ListsScreen: View {
 
     private var list: some View {
         let filteredEntries = entries
+        let hasList = store.account != nil && store.lists[kind] != nil
+        let showsTimestamp = hasList && !store.listIsSyncing(kind) && store.listFailures[kind] == nil
+            && store.nextList[kind] == nil && store.lastListSync(kind) != nil
         return List {
-            if store.account != nil, store.lists[kind] != nil {
+            if hasList && !showsTimestamp {
                 syncStatus
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -355,6 +358,14 @@ struct ListsScreen: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
+            }
+            if showsTimestamp, let date = store.lastListSync(kind) {
+                Text("Last synced \(date, style: .relative) ago")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
             }
         }
         .listStyle(.plain)
@@ -468,8 +479,6 @@ struct ListsScreen: View {
             }
         } else if store.nextList[kind] != nil {
             Text("More entries available")
-        } else if let date = store.lastListSync(kind) {
-            Text("Last synced \(date, style: .relative) ago")
         } else {
             Text("Showing saved list")
         }
