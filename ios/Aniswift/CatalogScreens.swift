@@ -172,6 +172,31 @@ private struct ListUndo {
     let restore: ListChange
 }
 
+private struct ListRefreshBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var atTrailingEdge = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let segment = width / 3
+            ZStack(alignment: .leading) {
+                Capsule().fill(.secondary.opacity(0.2))
+                Capsule().fill(.tint)
+                    .frame(width: segment)
+                    .offset(x: reduceMotion ? segment : (atTrailingEdge ? width - segment : 0))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                               value: atTrailingEdge)
+            }
+            .frame(width: width, alignment: .leading)
+            .clipShape(Capsule())
+        }
+        .frame(height: 4)
+        .allowsHitTesting(false)
+        .onAppear { atTrailingEdge = true }
+    }
+}
+
 struct ListsScreen: View {
     @Environment(Store.self) private var store
     /// The next-episode schedules AniList has published for the airing rows.
@@ -185,6 +210,7 @@ struct ListsScreen: View {
     @State private var showingFilter = false
     @State private var paging = false
     @State private var listPageError: String?
+    @State private var acknowledgingRefresh = false
     /// The change the list has just made, held for a few seconds so the bar can
     /// take it back: a removal and a step both answer Undo now.
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
@@ -264,8 +290,11 @@ struct ListsScreen: View {
 
     private var list: some View {
         let filteredEntries = entries
+        let hasList = store.account != nil && store.lists[kind] != nil
+        let showsTimestamp = hasList && !store.listIsSyncing(kind) && store.listFailures[kind] == nil
+            && store.nextList[kind] == nil && store.lastListSync(kind) != nil
         return List {
-            if store.account != nil, store.lists[kind] != nil {
+            if hasList && !showsTimestamp && !store.listIsSyncing(kind) {
                 syncStatus
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -356,6 +385,18 @@ struct ListsScreen: View {
                         .listRowSeparator(.hidden)
                 }
             }
+            if showsTimestamp, let date = store.lastListSync(kind) {
+                TimelineView(.periodic(from: .now, by: 60)) { _ in
+                    Text("Last synced \(date.formatted(.relative(presentation: .named)))")
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -385,10 +426,7 @@ struct ListsScreen: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        Task {
-                            await store.loadLists(force: true)
-                            listPageError = nil
-                        }
+                        Task { await refreshList() }
                     } label: {
                         if store.refreshingLists.contains(kind) {
                             ProgressView()
@@ -420,11 +458,16 @@ struct ListsScreen: View {
             query = ""
             listPageError = nil
         }
-        .refreshable {
-            Task { await store.loadLists(force: true) }
-            listPageError = nil
-            // Give the pull gesture a visible acknowledgment while pages sync in the background.
-            try? await Task.sleep(for: .milliseconds(500))
+        .refreshable { await refreshList() }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if store.account != nil && (acknowledgingRefresh || store.listIsSyncing(kind)) {
+                ListRefreshBar()
+                    .padding(.horizontal, rowInset)
+                    .frame(maxWidth: .infinity)
+                    .background(Palette.background)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Refreshing list")
+            }
         }
         // A removal or a step is a swipe and an Undo, not a question: the row
         // waits in the bar for a few seconds, then the change stands.
@@ -455,11 +498,18 @@ struct ListsScreen: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: undo?.id)
     }
 
+    private func refreshList() async {
+        guard !acknowledgingRefresh else { return }
+        acknowledgingRefresh = true
+        defer { acknowledgingRefresh = false }
+        listPageError = nil
+        Task { await store.loadLists(force: true) }
+        try? await Task.sleep(for: .milliseconds(500))
+    }
+
     @ViewBuilder
     private var syncStatus: some View {
-        if store.listIsSyncing(kind) {
-            Label("Syncing \(kind.label.lowercased()) list…", systemImage: "arrow.triangle.2.circlepath")
-        } else if let failure = store.listFailures[kind] {
+        if let failure = store.listFailures[kind] {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Sync interrupted. \(failure)")
                 Button("Retry sync") { Task { await store.loadLists(force: true) } }
@@ -468,8 +518,6 @@ struct ListsScreen: View {
             }
         } else if store.nextList[kind] != nil {
             Text("More entries available")
-        } else if let date = store.lastListSync(kind) {
-            Text("Last synced \(date, style: .relative) ago")
         } else {
             Text("Showing saved list")
         }
