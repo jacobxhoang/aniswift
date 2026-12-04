@@ -25,10 +25,6 @@ final class Store {
     /// on, so a bar that watched `refreshingLists` alone disappeared and came
     /// back for one tab and not the other; both are read through `isReading`.
     private(set) var wholeListReads: Set<Kind> = []
-    /// Whether a list still has a read running, whatever kind of read it is.
-    func isReading(_ kind: Kind) -> Bool {
-        refreshingLists.contains(kind) || wholeListReads.contains(kind)
-    }
     /// Why a kind's list could not be synced, so the list screen can offer a
     /// retry instead of drawing an empty list.
     private(set) var listFailures: [Kind: String] = [:]
@@ -329,12 +325,17 @@ final class Store {
     /// Keeps an answer for the next screen that asks the same question.
     func remember(_ page: Page<Title>, key: String) { catalogAnswers[key] = page }
 
-    func restore() async {
+    func restoreListSnapshot(_ cache: ListCache) {
+        account = cache.account
+        savedLists = cache.lists
+        entries = cache.lists.mapValues { Self.index($0.items) }
+    }
+
+    func restore(cache: ListCache? = ListCache.read()) async {
         guard api.hasSession else { checking = false; return }
-        if let cache = ListCache.read() {
-            account = cache.account
+        if let cache {
+            restoreListSnapshot(cache)
             organization = readOrganization(for: cache.account)
-            savedLists = cache.lists
             restoreFriendFeed(for: cache.account)
             checking = false
             // The widgets read the file, not the app, so a saved list is written
@@ -463,12 +464,17 @@ final class Store {
         message = plainMessage(error, fallback: "Could not finish that request.")
     }
 
+    func listIsSyncing(_ kind: Kind) -> Bool {
+        pendingListLoads.contains(kind) || refreshingLists.contains(kind) || pagingLists.contains(kind)
+    }
+
+    func lastListSync(_ kind: Kind) -> Date? { savedLists[kind]?.lastSyncedAt }
+
     func loadLists(force: Bool = false) async {
         let generation = accountGeneration
-        let pending = Kind.allCases.filter { force || savedLists[$0] == nil }
+        let pending = Kind.allCases.filter { !pendingListLoads.contains($0) && (force || savedLists[$0] == nil) }
         guard !pending.isEmpty else { return }
         pendingListLoads.formUnion(pending)
-        defer { if accountGeneration == generation { pendingListLoads.subtract(pending) } }
         for kind in pending {
             guard accountGeneration == generation else { return }
             defer { if accountGeneration == generation { pendingListLoads.remove(kind) } }
@@ -480,7 +486,7 @@ final class Store {
             }
             catch {
                 // A list refresh cancelled by navigation is not a failure worth alerting.
-                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                guard !Task.isCancelled, !(error is CancellationError) else { continue }
                 if accountGeneration == generation {
                     listFailures[kind] = failureMessage(error)
                     if (error as? APIError)?.status == 401 || savedLists[kind] == nil {
@@ -526,7 +532,8 @@ final class Store {
                     // every row shows its English title as it is drawn.
                     await resolveNames(in: items.map(\.title))
                     guard accountGeneration == generation else { return }
-                    updateList(kind, SavedList(items: unique(items), page: page, more: result.more))
+                    guard listRevisions[kind, default: 0] == revision else { break }
+                    publishListPage(kind, items: unique(items), page: page, more: result.more)
                     return
                 }
                 page += 1
@@ -553,24 +560,18 @@ final class Store {
         guard accountGeneration == generation, listRevisions[kind, default: 0] == revision else { return }
         let previous = savedLists[kind]?.items ?? []
         await resolveNames(in: result.items.map(\.title))
-        guard accountGeneration == generation else { return }
-        updateList(kind, SavedList(items: unique(previous + result.items), page: page, more: result.more))
+        guard accountGeneration == generation, listRevisions[kind, default: 0] == revision else { return }
+        publishListPage(kind, items: unique(previous + result.items), page: page, more: result.more)
     }
 
-    /// Reads every page a list has left, once its first page has been drawn:
-    /// a list arrives whole rather than one page at a time as the reader
-    /// reaches its end. The pages go one at a time because the client already
-    /// serialises authenticated requests — so a page asked for early would only
-    /// wait its turn behind the one in flight — and a list that is moving
-    /// between pages is read in the order the provider gives. A page that fails
-    /// stops the run and leaves the retry the list already offers, a page that
-    /// adds nothing ends it, and a very long list stops at `listPageLimit` pages
-    /// with its next page still offered.
-    /// Reads every page a list has left and publishes it once. The pages used to
-    /// replace the list, re-encode its snapshot and redraw every row one page at
-    /// a time, so a long list paid that cost fifty times and the rows moved under
-    /// the reader's thumb while it ran. A page that fails or adds nothing ends
-    /// the run, a cancelled run publishes nothing, and a very long list stops at
+    /// Reads every page a list has left, once its first page has been drawn, and
+    /// publishes it once. The pages used to replace the list, re-encode its
+    /// snapshot and redraw every row one at a time, so a long list paid that cost
+    /// fifty times and the rows moved under the reader's thumb while it ran. The
+    /// pages go one at a time because the client already serialises
+    /// authenticated requests. A page that fails records the failure and stops
+    /// the run, a page that adds nothing ends it and clears the offer, a
+    /// cancelled run publishes nothing, and a very long list stops at
     /// `listPageLimit` pages with its next page still offered.
     private func loadWholeList(_ kind: Kind, generation: UUID) async {
         guard let saved = savedLists[kind], saved.more, !wholeListReads.contains(kind) else { return }
@@ -587,6 +588,9 @@ final class Store {
             do {
                 result = try await api.list(kind, page: page + 1)
             } catch {
+                guard accountGeneration == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+                listFailures[kind] = failureMessage(error)
+                if (error as? APIError)?.status == 401 { handle(error) }
                 return
             }
             guard accountGeneration == generation, listRevisions[kind, default: 0] == revision else { return }
@@ -608,7 +612,11 @@ final class Store {
             }
         }
         guard accountGeneration == generation, !Task.isCancelled else { return }
-        updateList(kind, SavedList(items: items, page: page, more: more))
+        updateList(
+            kind,
+            SavedList(
+                items: items, page: page, more: more,
+                lastSyncedAt: more ? savedLists[kind]?.lastSyncedAt : .now))
     }
 
     func change(_ title: Title, _ change: ListChange?) async throws {
@@ -659,10 +667,14 @@ final class Store {
         return (try? JSONDecoder().decode(ListOrganization.self, from: data)) ?? ListOrganization()
     }
 
+    private func publishListPage(_ kind: Kind, items: [ListEntry], page: Int, more: Bool) {
+        listFailures[kind] = nil
+        updateList(kind, SavedList(items: items, page: page, more: more,
+                                   lastSyncedAt: more ? savedLists[kind]?.lastSyncedAt : .now))
+    }
+
     private func updateList(_ kind: Kind, _ snapshot: SavedList) {
         guard let account else { return }
-        // Reaching here means the provider answered, so an earlier failure is stale.
-        listFailures[kind] = nil
         guard savedLists[kind] != snapshot else { return }
         savedLists[kind] = snapshot
         entries[kind] = Self.index(snapshot.items)

@@ -95,7 +95,18 @@ struct AniswiftApp: App {    @State private var store = Store()
                     }
                     .environment(store)
                 }
-                .task { await store.restore() }
+                .task {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if !store.api.hasSession,
+                       let fixture = ProcessInfo.processInfo.environment["ANISWIFT_UI_TEST_LIST"],
+                       let snapshot = try? JSONDecoder().decode(ListCache.self, from: Data(fixture.utf8)) {
+                        store.restoreListSnapshot(snapshot)
+                        store.checking = false
+                        return
+                    }
+                    #endif
+                    await store.restore()
+                }
                 // A failure is the notice every screen draws, at the bottom edge
                 // where the reader keeps the page: the alert this replaces
                 // stopped the screen for a sentence worth reading once. It
@@ -2526,8 +2537,10 @@ extension View {
     func searchRecents(_ text: Binding<String>) -> some View {
         self
             .searchSuggestions {
-                ForEach(SearchRecents.values(), id: \.self) { term in
-                    Text(term).searchCompletion(term)
+                if text.wrappedValue.isEmpty {
+                    ForEach(SearchRecents.values(), id: \.self) { term in
+                        Text(term).searchCompletion(term)
+                    }
                 }
             }
             .onSubmit(of: .search) { SearchRecents.remember(text.wrappedValue) }
