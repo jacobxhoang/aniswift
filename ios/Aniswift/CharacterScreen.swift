@@ -209,7 +209,8 @@ struct CharacterScreen: View {
             .frame(width: 134, height: 196)
             .clipShape(.rect(cornerRadius: LedgerLayout.posterRadius))
             .overlay {
-                RoundedRectangle(cornerRadius: LedgerLayout.posterRadius).strokeBorder(Palette.hairline)
+                RoundedRectangle(cornerRadius: LedgerLayout.posterRadius, style: .continuous)
+                    .strokeBorder(Palette.hairline)
                     .allowsHitTesting(false)
             }
     }
@@ -417,7 +418,8 @@ struct PersonScreen: View {
             .frame(width: 134, height: 196)
             .clipShape(.rect(cornerRadius: LedgerLayout.posterRadius))
             .overlay {
-                RoundedRectangle(cornerRadius: LedgerLayout.posterRadius).strokeBorder(Palette.hairline)
+                RoundedRectangle(cornerRadius: LedgerLayout.posterRadius, style: .continuous)
+                    .strokeBorder(Palette.hairline)
                     .allowsHitTesting(false)
             }
     }

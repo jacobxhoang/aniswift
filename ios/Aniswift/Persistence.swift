@@ -10,14 +10,24 @@ struct PublicDataStatus: Equatable {
 }
 
 /// Snapshot files are written on paths that run while someone is reading: a list
-/// edit, a feed page, a title page. Encoding stays where the value lives and the
-/// write itself moves to one serial queue, so the main actor never waits on the
-/// disk and two writes to the same file cannot land out of order.
+/// edit, a feed page, a title page. The write itself moves to one serial queue,
+/// and so does the encoding, so the main actor never waits on either and two
+/// writes to the same file cannot land out of order.
 enum SnapshotWriter {
     private static let queue = DispatchQueue(label: "org.aniswift.snapshot-writes", qos: .utility)
 
     static func write(_ data: Data, to file: URL) {
         queue.async {
+            try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+    }
+
+    /// A value that has to be encoded before it can land: a whole list is a few
+    /// megabytes of JSON, and encoding it on the main actor at the end of every
+    /// refresh was the freeze that followed the spinner.
+    static func write<T: Encodable>(_ value: T, to file: URL) {
+        queue.async {
+            guard let data = try? JSONEncoder().encode(value) else { return }
             try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
@@ -135,8 +145,11 @@ struct ListCache: Codable {
     }
 
     func write() {
-        guard let data = try? JSONEncoder().encode(self) else { return }
-        SnapshotWriter.write(data, to: Self.file)
+        // The encode is the expensive half of a list write, so it rides the same
+        // serial queue as the disk: a refresh that replaced two thousand rows
+        // used to hold the main actor while it serialised them, and that freeze
+        // landed the moment the spinner stopped.
+        SnapshotWriter.write(self, to: Self.file)
     }
 
     static func remove() {

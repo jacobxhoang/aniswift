@@ -77,9 +77,18 @@ One component per job, drawn from `AniswiftApp.swift`:
 - `LedgerSectionTitle` and `LedgerViewAll` — one heading and one "see everything" link.
 - `CoverTile`, `PosterShelf`, `Rail`, `TitleRow`, `PortraitCard` — posters and people; each presses through
   `LedgerTileButtonStyle`, reads as one VoiceOver element, and a poster's score is named out of ten.
-- `ledgerPanel` — the one card, native glass on iOS 26 and a system material below it. `LedgerProblem` and
+- `ledgerPanel` — the one card, native glass on iOS 26 and a system material below it. The glass carries
+  `Palette.panelTint`, a step of white in dark and a trace of black in light: untinted glass over the black canvas
+  is as dark as the page, so every card in the app lost its shape. `LedgerProblem` and
   `SavedDataNote` are the notice family on top of it, and `LedgerFailureBar` is the app's own failure at the bottom
   edge with a Dismiss.
+- `ledgerFlatPanel` — the card that must not be glass: a group of rows to read, a group holding glass chips, or a
+  form's field group. `Palette.surface` with the same hairline and the same continuous corners as `ledgerPanel`, in
+  both appearances and on every system. It exists so a screen never hand-builds a fill: before it, cards were a
+  material in one place, a fill with a hairline in another, a fill with a stronger border in a third, and one fill
+  with no edge at all. Every card is now `ledgerPanel` (floating), `ledgerHeroPanel` (the Profile's two) or
+  `ledgerFlatPanel` (reading), and a card edge is always drawn with `RoundedRectangle(style: .continuous)` to match
+  the continuous fill underneath it.
 - `ledgerGlassButton`, `ledgerGlassBadge`, `ledgerGlassCircle`, `ledgerProminentButton` — the controls, on
   Liquid Glass for iOS 26 and a material or bordered fallback below it. Primary actions keep the ledger's capsule:
   `.glassProminent` turns solid white under the White accent in dark mode, so the label disappears.
@@ -88,8 +97,15 @@ One component per job, drawn from `AniswiftApp.swift`:
   Navigation-bar buttons keep the system's own glass; adding `ledgerGlassCircle` to a toolbar button draws a second
   ring around it. A `GlassEffectContainer` around a whole screen is not used: it took the navigation bar's
   background away and let the large title overlap the first card.
-- `ledgerHeroPanel` — the Profile's name area and statistics panel: tinted glass with the app's hairline edge,
-  elevated above the page; the same shape and edge in a system material on iOS 17 through 25.
+- `ledgerHeroPanel` — the Profile's identity card and statistics panel: the system's own glass on iOS 26 and its
+  `secondarySystemBackground` below it, with no stroke or material of ours on top. A card that draws its own edge
+  reads as a shape an app painted beside a system one. The glass carries one tint, `Palette.heroTint`, and only to
+  lift it off the canvas: untinted glass over the black page is as dark as the page, so the cards were invisible
+  apart from their content. The two cards are held in `ledgerGlassGroup` (a `GlassEffectContainer` on iOS 26) so they
+  read as one material instead of two edges.
+- `KindSwitch` was tried and removed: the Profile statistics' anime/manga choice is the system's segmented picker,
+  which already draws its own Liquid Glass on iOS 26. A control drawn by hand in the ledger's fill looked like an
+  app-shaped imitation of a system control, and nothing about the two choices needed one.
 - `FilterChip` — a choice that is on says so with a checkmark as well as a fill.
 - `ListStatusHeader` — a status group's heading, with its count and its collapsed state.
 
@@ -110,6 +126,10 @@ Filters). A signed-out tab is a different thing and always wears the panel.
 - Destructive confirmations are reserved for what cannot be undone; a removed entry can.
 - Haptics: `.sensoryFeedback` on a control whose state changed, and `Haptics.success()` or `.error()` when a
   save lands or a request fails.
+- A switch is the platform's own: its track keeps the system green whatever the accent is, because the accent
+  colours the app's controls and a white track under a white knob reads as a blank capsule.
+- A page that reads itself again says so with `LedgerLoadBar` at its top edge, and the bar is hidden under Reduce
+  Motion.
 - Motion is short and purposeful: `.snappy(duration: 0.22)` for a bar or a sheet, `.easeOut(0.12)` for a
   press, a 1-second pulse for a skeleton. Every one of them is skipped under Reduce Motion.
 - A failure never takes the screen: it arrives in the notice panel where the reader is and is announced.

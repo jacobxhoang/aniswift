@@ -20,6 +20,15 @@ final class Store {
     /// walk up to a thousand rows on every pass.
     private(set) var entries: [Kind: [String: ListEntry]] = [:]
     private(set) var refreshingLists: Set<Kind> = []
+    /// Kinds whose remaining pages are still being read behind the first one.
+    /// A refresh of a short list finishes in a second while this read carries
+    /// on, so a bar that watched `refreshingLists` alone disappeared and came
+    /// back for one tab and not the other; both are read through `isReading`.
+    private(set) var wholeListReads: Set<Kind> = []
+    /// Whether a list still has a read running, whatever kind of read it is.
+    func isReading(_ kind: Kind) -> Bool {
+        refreshingLists.contains(kind) || wholeListReads.contains(kind)
+    }
     /// Why a kind's list could not be synced, so the list screen can offer a
     /// retry instead of drawing an empty list.
     private(set) var listFailures: [Kind: String] = [:]
@@ -483,11 +492,22 @@ final class Store {
     }
 
     private func refreshList(_ kind: Kind) async throws {
-        guard account != nil, !refreshingLists.contains(kind), !pagingLists.contains(kind) else { return }
+        guard account != nil, !refreshingLists.contains(kind) else { return }
         let generation = accountGeneration
         refreshingLists.insert(kind)
         defer {
             if accountGeneration == generation { refreshingLists.remove(kind) }
+        }
+        // A page read already in flight would write over this one, so the refresh
+        // waits for it to land instead of returning: a pull on a list that was
+        // still paging did nothing at all, which is why one tab refreshed and the
+        // other did not. The wait is bounded, because a list that pages without
+        // stopping would otherwise keep the refresh from ever starting.
+        var waited = 0
+        while pagingLists.contains(kind) {
+            if Task.isCancelled || accountGeneration != generation || waited >= 50 { break }
+            waited += 1
+            try await Task.sleep(for: .milliseconds(40))
         }
 
         // Fetch the loaded range as a unit so entries that move between pages stay consistent.
@@ -546,26 +566,49 @@ final class Store {
     /// stops the run and leaves the retry the list already offers, a page that
     /// adds nothing ends it, and a very long list stops at `listPageLimit` pages
     /// with its next page still offered.
+    /// Reads every page a list has left and publishes it once. The pages used to
+    /// replace the list, re-encode its snapshot and redraw every row one page at
+    /// a time, so a long list paid that cost fifty times and the rows moved under
+    /// the reader's thumb while it ran. A page that fails or adds nothing ends
+    /// the run, a cancelled run publishes nothing, and a very long list stops at
+    /// `listPageLimit` pages with its next page still offered.
     private func loadWholeList(_ kind: Kind, generation: UUID) async {
+        guard let saved = savedLists[kind], saved.more, !wholeListReads.contains(kind) else { return }
+        wholeListReads.insert(kind)
+        defer { wholeListReads.remove(kind) }
+        var items = saved.items
+        var page = saved.page
+        var more = saved.more
         var pages = 0
-        while !Task.isCancelled, accountGeneration == generation, pages < Self.listPageLimit,
-            let page = nextList[kind]
-        {
+        while !Task.isCancelled, accountGeneration == generation, pages < Self.listPageLimit, more {
             pages += 1
-            let before = savedLists[kind]?.items.count ?? 0
-            do { try await loadList(kind, page: page) } catch { return }
+            let revision = listRevisions[kind, default: 0]
+            let result: Page<ListEntry>
+            do {
+                result = try await api.list(kind, page: page + 1)
+            } catch {
+                return
+            }
+            guard accountGeneration == generation, listRevisions[kind, default: 0] == revision else { return }
+            // The names are resolved before the list is published, so every row
+            // shows its English title as it is drawn.
+            await resolveNames(in: result.items.map(\.title))
+            guard accountGeneration == generation else { return }
+            let before = items.count
+            items = unique(items + result.items)
+            page += 1
+            more = result.more
             // A page that moved the list nowhere ends the run and stops the list
             // offering that page: a provider that keeps reporting another page
             // while repeating the rows it already sent would otherwise spend the
             // whole cap on duplicates.
-            guard (savedLists[kind]?.items.count ?? 0) > before else {
-                if var snapshot = savedLists[kind], snapshot.more {
-                    snapshot.more = false
-                    updateList(kind, snapshot)
-                }
-                return
+            guard items.count > before else {
+                more = false
+                break
             }
         }
+        guard accountGeneration == generation, !Task.isCancelled else { return }
+        updateList(kind, SavedList(items: items, page: page, more: more))
     }
 
     func change(_ title: Title, _ change: ListChange?) async throws {

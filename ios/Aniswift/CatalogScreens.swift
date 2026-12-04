@@ -189,6 +189,11 @@ struct ListsScreen: View {
     /// take it back: a removal and a step both answer Undo now.
     @State private var undo: ListUndo?
     @State private var saving: Set<String> = []
+    /// How long the top bar stays up once a read starts. A refresh of a short
+    /// list can finish inside a blink, and a bar that comes and goes that fast
+    /// is read as no bar at all: the two lists then disagree about whether the
+    /// app has one.
+    @State private var loadBarUntil: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     private let rowInset: CGFloat = 10
@@ -212,6 +217,16 @@ struct ListsScreen: View {
     /// Whether the list is narrowed at all, by a filter or by a search, so a
     /// group with no match is not drawn and a collapsed one opens itself.
     private var isNarrowed: Bool { isFiltering || !searchTerm.isEmpty }
+
+    /// Whether the top bar shows: a read of this kind is still running, or one
+    /// finished a moment ago, and the page has rows to hold it above (a first
+    /// load is the skeleton's job, not the bar's).
+    private var showsLoadBar: Bool {
+        guard store.lists[kind]?.isEmpty == false else { return false }
+        if store.isReading(kind) { return true }
+        guard let until = loadBarUntil else { return false }
+        return until > .now
+    }
 
     /// The airing anime in the list, whose schedules are read in one request so
     /// each row can name the episode that is really next.
@@ -307,8 +322,12 @@ struct ListsScreen: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } else {
+                // One pass over the list splits it by status. Five filters here
+                // walked every entry five times on each redraw, which a refresh
+                // does several of.
+                let byStatus = Dictionary(grouping: entries, by: \.status)
                 ForEach(kind.statuses, id: \.self) { status in
-                    let group = entries.filter { $0.status == status }
+                    let group = byStatus[status] ?? []
                     let matches = visibleEntries(group)
                     if !isNarrowed || !matches.isEmpty {
                         groupHeader(status, count: isNarrowed ? matches.count : group.count)
@@ -401,6 +420,39 @@ struct ListsScreen: View {
         }
         .onChange(of: filter) { _, value in ListFilter.remember(value, kind: kind) }
         .scrollDismissesKeyboard(.interactively)
+        // A list syncs every page of itself after the pull gesture has already
+        // ended, so a bar at the top of the content is what says the read is
+        // still running. It is an inset rather than an overlay: an overlay is
+        // anchored to the list's own frame, which extends under the navigation
+        // bar, so the bar was drawn behind the large title and travelled with
+        // the pull. An inset sits in the safe area the first row starts from, so
+        // it stays where it is while the list rubber-bands beneath it. The
+        // animation is scoped to the bar, so no row moves when it comes or goes.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            ZStack {
+                if showsLoadBar {
+                    LedgerLoadBar(label: "Reading your \(kind.label.lowercased()) list")
+                        .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showsLoadBar)
+        }
+        // A read that is running, or one that just finished: the bar holds on for
+        // a moment after the last page lands, so a quick refresh still says that
+        // it happened.
+        .task(id: store.isReading(kind)) {
+            guard store.isReading(kind) else {
+                if let until = loadBarUntil {
+                    let remaining = until.timeIntervalSinceNow
+                    if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
+                }
+                loadBarUntil = nil
+                return
+            }
+            loadBarUntil = .now.addingTimeInterval(0.9)
+            try? await Task.sleep(for: .seconds(0.9))
+            loadBarUntil = nil
+        }
         .prefetchingPosters(entries) { $0.title.image }
         // The airing rows name the episode that is really next once AniList's
         // schedule for them is in, so it is read in one request whenever the set
@@ -517,17 +569,21 @@ struct ListsScreen: View {
     }
 
     private func visibleEntries(_ group: [ListEntry]) -> [ListEntry] {
-        let matches = group.filter { entry in
-            searchTerm.isEmpty || matchesSearch(entry.title)
-        }
+        let matches = searchTerm.isEmpty ? group : group.filter { matchesSearch($0.title) }
         // Each order is written ascending, and the sheet's direction reads it
-        // the other way, so one comparator serves both.
+        // the other way, so one comparator serves both. A name is resolved once
+        // per row rather than inside the comparison: on a list of a few thousand
+        // entries the comparator asked for it tens of thousands of times per
+        // redraw, and that work on the main thread is what made a pull to
+        // refresh stall the screen and jump.
         let sorted: [ListEntry]
         switch filter.sort {
         case .title:
-            sorted = matches.sorted {
-                displayName($0.title).localizedStandardCompare(displayName($1.title)) == .orderedAscending
-            }
+            sorted =
+                matches
+                .map { (entry: $0, key: displayName($0.title)) }
+                .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
+                .map(\.entry)
         case .recent:
             sorted = matches.sorted { $0.updated < $1.updated }
         case .rating:
@@ -535,12 +591,14 @@ struct ListsScreen: View {
         case .progress:
             sorted = matches.sorted { $0.progress == $1.progress ? $0.updated < $1.updated : $0.progress < $1.progress }
         case .score:
-            sorted = matches.sorted { left, right in
-                let one = left.title.score ?? 0
-                let other = right.title.score ?? 0
-                guard one == other else { return one < other }
-                return displayName(left.title).localizedStandardCompare(displayName(right.title)) == .orderedAscending
-            }
+            sorted =
+                matches
+                .map { (entry: $0, score: $0.title.score ?? 0, key: displayName($0.title)) }
+                .sorted { left, right in
+                    guard left.score == right.score else { return left.score < right.score }
+                    return left.key.localizedStandardCompare(right.key) == .orderedAscending
+                }
+                .map(\.entry)
         }
         return filter.descending ? Array(sorted.reversed()) : sorted
     }
@@ -878,12 +936,7 @@ struct ListFilterSheet: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(Palette.surface, in: .rect(cornerRadius: LedgerLayout.panelRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: LedgerLayout.panelRadius)
-                .strokeBorder(Palette.hairline)
-                .allowsHitTesting(false)
-        }
+        .ledgerFlatPanel()
         // A sort that reads newest or highest first starts the other way, so
         // choosing it does not land the reader on the quietest rows.
         .onChange(of: filter.sort) { _, sort in filter.descending = sort.readsDescending }
@@ -900,12 +953,7 @@ struct ListFilterSheet: View {
             FlowLayout { content() }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.surface, in: .rect(cornerRadius: LedgerLayout.panelRadius))
-                .overlay {
-                    RoundedRectangle(cornerRadius: LedgerLayout.panelRadius)
-                        .strokeBorder(Palette.hairline)
-                        .allowsHitTesting(false)
-                }
+                .ledgerFlatPanel()
         }
     }
 
@@ -934,12 +982,7 @@ struct ListFilterSheet: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .frame(minHeight: 48)
-            .background(Palette.surface, in: .rect(cornerRadius: LedgerLayout.panelRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: LedgerLayout.panelRadius)
-                    .strokeBorder(Palette.hairline)
-                    .allowsHitTesting(false)
-            }
+            .ledgerFlatPanel()
         }
         .onChange(of: filter.year) { _, value in
             let digits = String(value.filter(\.isNumber).prefix(4))
@@ -1471,12 +1514,7 @@ private struct SearchResultCard: View {
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.surface)
-                .clipShape(.rect(cornerRadius: LedgerLayout.panelRadius))
-                .overlay {
-                    RoundedRectangle(cornerRadius: LedgerLayout.panelRadius)
-                        .strokeBorder(Palette.border).allowsHitTesting(false)
-                }
+                .ledgerFlatPanel()
                 .contentShape(.rect(cornerRadius: LedgerLayout.panelRadius))
             }
             .buttonStyle(.plain)

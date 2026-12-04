@@ -428,7 +428,8 @@ struct TitleScreen: View {
                         .frame(width: headerPosterWidth, height: headerPosterHeight)
                         .clipShape(.rect(cornerRadius: LedgerLayout.panelRadius))
                         .overlay {
-                            RoundedRectangle(cornerRadius: LedgerLayout.panelRadius).strokeBorder(Palette.hairline)
+                            RoundedRectangle(cornerRadius: LedgerLayout.panelRadius, style: .continuous)
+                                .strokeBorder(Palette.hairline)
                                 .allowsHitTesting(false)
                         }
                         .contentShape(.rect(cornerRadius: LedgerLayout.panelRadius))
@@ -513,10 +514,11 @@ struct TitleScreen: View {
                 .font(.subheadline.weight(.light))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .ledgerFlatPanel()
                 .padding(.horizontal, LedgerLayout.inset)
-                .padding(.vertical, 3)
-                .background(Palette.surface)
-                .padding(.top, 4)
+                .padding(.top, 6)
         }
     }
 
@@ -936,12 +938,7 @@ struct TitleScreen: View {
                     }
                 }
             }
-            .background(Palette.surface.opacity(0.72), in: .rect(cornerRadius: LedgerLayout.panelRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: LedgerLayout.panelRadius)
-                    .strokeBorder(Palette.hairline)
-                    .allowsHitTesting(false)
-            }
+            .ledgerFlatPanel()
             if !friendScanComplete {
                 NextPageIndicator(label: "Checking friends", page: completedFriendBatches) {
                     await loadFriendBatch()
@@ -2364,8 +2361,10 @@ struct ListEditor: View {
                         get: { selectedLists.contains(list.id) },
                         set: { if $0 { selectedLists.insert(list.id) } else { selectedLists.remove(list.id) } }
                     ))
+                    .ledgerSwitch()
                 }
                 Toggle("Hide from status lists", isOn: $hidden)
+                    .ledgerSwitch()
             } header: {
                 Text("Organization")
             } footer: {
@@ -2564,7 +2563,7 @@ struct ListEditor: View {
     private func counter(_ value: Binding<Int>, maximum: Int, label: String, zeroLabel: String = "0") -> some View {
         HStack(spacing: 14) {
             Button { value.wrappedValue -= 1 } label: {
-                Image(systemName: "minus").frame(width: 36, height: 44)
+                Image(systemName: "minus").frame(width: 44, height: 44)
             }
             .ledgerGlassButton()
             .accessibilityLabel("Decrease \(label.lowercased())")
@@ -2578,7 +2577,7 @@ struct ListEditor: View {
                 .accessibilityValue(zeroLabel == "—" && value.wrappedValue == 0 ? "Unscored" : value.wrappedValue.formatted())
 
             Button { value.wrappedValue += 1 } label: {
-                Image(systemName: "plus").frame(width: 36, height: 44)
+                Image(systemName: "plus").frame(width: 44, height: 44)
             }
             .ledgerGlassButton()
             .accessibilityLabel("Increase \(label.lowercased())")

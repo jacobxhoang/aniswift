@@ -305,7 +305,7 @@ struct AniswiftApp: App {    @State private var store = Store()
                     }
                     .overlay {
                         if route.list.titles.isEmpty {
-                            ContentUnavailableView("No titles in this list", systemImage: "list.bullet")
+                            LedgerEmpty(title: "No titles in this list", symbol: "list.bullet")
                         }
                     }
                     .scrollContentBackground(.hidden)
@@ -511,6 +511,15 @@ enum Palette {
     static let progress = adaptive(
         UIColor(red: 0.03, green: 0.45, blue: 0.10, alpha: 1),
         UIColor(red: 0.03, green: 0.57, blue: 0.08, alpha: 1))
+    /// The lift on the Profile's two hero cards. Glass over the black canvas
+    /// reads almost as black as the page, so the cards are tinted a step up:
+    /// about the system's grouped card in dark, and a trace of black on the
+    /// white canvas so a card keeps an edge in light.
+    static let heroTint = adaptive(UIColor(white: 0, alpha: 0.04), UIColor(white: 1, alpha: 0.16))
+    /// The same lift, one step quieter, for every ordinary panel: a card that is
+    /// the same black as the page behind it carries no shape at all, and this is
+    /// what makes the app's surfaces read the way a system card does.
+    static let panelTint = adaptive(UIColor(white: 0, alpha: 0.03), UIColor(white: 1, alpha: 0.09))
 }
 
 enum LedgerLayout {
@@ -759,6 +768,28 @@ extension View {
     func ledgerControlGlass(capsule: Bool = false) -> some View {
         modifier(LedgerControlGlass(capsule: capsule))
     }
+
+    /// Cards of one material that should read as one surface rather than two
+    /// edges meeting. On iOS 26 the system's own container holds them, which is
+    /// what lets neighbouring glass blend; below it the stack is drawn as it is,
+    /// since a material has nothing to blend.
+    @ViewBuilder
+    func ledgerGlassGroup(spacing: CGFloat = LedgerLayout.gap) -> some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { self }
+        } else {
+            self
+        }
+    }
+
+    /// A switch keeps the platform's own track colour whatever the accent is.
+    /// A switch is drawn as one track with a white knob, so the White accent
+    /// under a white knob left a blank capsule with no shape to read, and any
+    /// other accent moved every switch away from what iOS draws elsewhere. The
+    /// accent stays the colour of the app's own controls.
+    func ledgerSwitch() -> some View {
+        tint(Color(uiColor: .systemGreen))
+    }
 }
 
 /// A small floating control's surface, shared by the title page's status
@@ -778,7 +809,7 @@ struct LedgerControlGlass: ViewModifier {
             content
                 .background(Palette.surface, in: .rect(cornerRadius: radius))
                 .overlay {
-                    RoundedRectangle(cornerRadius: radius)
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .strokeBorder(Palette.hairline)
                         .allowsHitTesting(false)
                 }
@@ -793,37 +824,45 @@ extension View {
 @ViewBuilder
 func ledgerPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
     if #available(iOS 26.0, *) {
-        glassEffect(.regular, in: .rect(cornerRadius: radius))
+        glassEffect(.regular.tint(Palette.panelTint), in: .rect(cornerRadius: radius))
     } else {
         background(.thinMaterial, in: .rect(cornerRadius: radius))
             .overlay {
-                RoundedRectangle(cornerRadius: radius)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(Palette.hairline)
                     .allowsHitTesting(false)
             }
     }
 }
 
-/// The Profile's two hero cards: a stronger glass than the app's ordinary
-/// panel, with the same hairline edge, so the name area and the statistics read
-/// as elevated surfaces on a dark canvas. Below iOS 26 the same shape is drawn
-/// in a system material with that edge, so nothing about the layout changes.
+/// A card that must not be glass: a list of rows to read, or a group holding
+/// glass chips that would then sit on glass. It is the app's surface with the
+/// same hairline and the same corners as every panel, in both appearances and on
+/// every system, so a flat card and a glass one meet the reader the same way
+/// instead of one being a material, one a fill and one a fill without an edge.
+func ledgerFlatPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
+    background(Palette.surface, in: .rect(cornerRadius: radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Palette.hairline)
+                .allowsHitTesting(false)
+        }
+}
+
+/// The Profile's two hero cards: the system's own glass on iOS 26, and the
+/// system's grouped content colour below it — no stroke or material of ours on
+/// top. A card that draws its own edge reads as a shape an app painted beside a
+/// system one. The glass carries one tint, and only to lift it off the canvas:
+/// untinted, glass over the black page is as dark as the page itself.
 @ViewBuilder
 func ledgerHeroPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
     if #available(iOS 26.0, *) {
-        glassEffect(.regular.tint(Palette.surface.opacity(0.6)), in: .rect(cornerRadius: radius))
-            .overlay {
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(Palette.hairline)
-                    .allowsHitTesting(false)
-            }
+        glassEffect(.regular.tint(Palette.heroTint), in: .rect(cornerRadius: radius))
     } else {
-        background(.regularMaterial, in: .rect(cornerRadius: radius))
-            .overlay {
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(Palette.hairline)
-                    .allowsHitTesting(false)
-            }
+        // The system's secondary background rather than the grouped one: the
+        // grouped colour is white, which a white canvas would swallow, while
+        // this one is a step off the page in both appearances.
+        background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: radius))
     }
 }
 
@@ -1063,7 +1102,7 @@ struct CoverTile: View {
                 )
                 .clipShape(.rect(cornerRadius: LedgerLayout.posterRadius))
                 .overlay {
-                    RoundedRectangle(cornerRadius: LedgerLayout.posterRadius)
+                    RoundedRectangle(cornerRadius: LedgerLayout.posterRadius, style: .continuous)
                         .strokeBorder(Palette.hairline).allowsHitTesting(false)
                 }
                 .overlay(alignment: .topTrailing) {
@@ -1269,31 +1308,42 @@ struct AccountScreen: View {
                     let profile = store.profile(for: account.name)
                     let status = store.profileStatus(for: account.name)
                     let hasSavedProfile = profile.stats != nil || profile.favorites != nil
-                    ProfileStatsHeader(
-                        image: account.image, stats: profile.stats?.value, name: account.name,
-                        loadedAnime: store.lists[.anime, default: []].count,
-                        loadedManga: store.lists[.manga, default: []].count,
-                        showsDays: preferences.shows(ProfileSection.days))
-                    if let status, status.isShowingSavedData, hasSavedProfile {
-                        SavedDataNote(savedAt: status.savedAt, message: status.failure, isBusy: loadingProfile) {
-                            await loadProfile(refresh: true)
+                    // The identity card and the statistics panel are the page's
+                    // subject, so they sit in one glass group: on iOS 26 the
+                    // system's container is what lets two neighbouring glass
+                    // shapes read as one surface instead of stacking two edges
+                    // against each other.
+                    VStack(alignment: .leading, spacing: LedgerLayout.sectionGap) {
+                        // The page's own title already says whose profile this is,
+                        // so the card opens on the numbers instead of saying the
+                        // name a second time in a smaller size.
+                        ProfileStatsHeader(
+                            image: account.image, stats: profile.stats?.value,
+                            loadedAnime: store.lists[.anime, default: []].count,
+                            loadedManga: store.lists[.manga, default: []].count,
+                            showsDays: preferences.shows(ProfileSection.days))
+                        if let status, status.isShowingSavedData, hasSavedProfile {
+                            SavedDataNote(savedAt: status.savedAt, message: status.failure, isBusy: loadingProfile) {
+                                await loadProfile(refresh: true)
+                            }
+                            .padding(.horizontal, LedgerLayout.inset)
+                        } else if loadingProfile && !hasSavedProfile {
+                            ProgressView("Loading public profile").padding(.horizontal, LedgerLayout.inset)
+                        } else if profileUnavailable && !loadingProfile {
+                            LedgerProblem(message: "Your public profile could not be loaded.", retryLabel: "Try again") {
+                                await loadProfile(refresh: true)
+                            }
+                            .padding(.horizontal, LedgerLayout.inset)
                         }
-                        .padding(.horizontal, LedgerLayout.inset)
-                    } else if loadingProfile && !hasSavedProfile {
-                        ProgressView("Loading public profile").padding(.horizontal, LedgerLayout.inset)
-                    } else if profileUnavailable && !loadingProfile {
-                        LedgerProblem(message: "Your public profile could not be loaded.", retryLabel: "Try again") {
-                            await loadProfile(refresh: true)
-                        }
-                        .padding(.horizontal, LedgerLayout.inset)
+                        // The numbers come before the social shelf: what the
+                        // account has watched is the page's subject, and the
+                        // friends rail is a door to somewhere else.
+                        ProfileStatistics(
+                            stats: profile.stats?.value,
+                            showsAnime: preferences.shows(ProfileSection.animeStatistics),
+                            showsManga: preferences.shows(ProfileSection.mangaStatistics))
                     }
-                    // The numbers come before the social shelf: what the account
-                    // has watched is the page's subject, and the friends rail is
-                    // a door to somewhere else.
-                    ProfileStatistics(
-                        stats: profile.stats?.value,
-                        showsAnime: preferences.shows(ProfileSection.animeStatistics),
-                        showsManga: preferences.shows(ProfileSection.mangaStatistics))
+                    .ledgerGlassGroup()
                     if preferences.shows(ProfileSection.friends) { friendsShelf }
                     customListsLink
                     ForEach(Kind.allCases) { kind in
@@ -1910,10 +1960,11 @@ private struct ProfileStatsHeader: View {
     var loadedManga: Int? = nil
     /// Whether the days-watched metric shows: Profile settings can hide it.
     var showsDays = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .center, spacing: 18) {
                 avatar
                 details
             }
@@ -1922,7 +1973,7 @@ private struct ProfileStatsHeader: View {
                 details
             }
         }
-        .padding(16)
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .ledgerHeroPanel()
         .padding(.horizontal, LedgerLayout.inset)
@@ -1932,17 +1983,20 @@ private struct ProfileStatsHeader: View {
     /// the shape the friends shelf gives everyone, this page's owner included.
     private var avatar: some View {
         Art(url: image, symbol: "person.fill")
-            .frame(width: 76, height: 76)
+            .frame(width: 84, height: 84)
             .clipShape(.circle)
             .overlay {
                 Circle().strokeBorder(Palette.hairline).allowsHitTesting(false)
             }
     }
 
-    /// Who, then how much, then how long. The two counts are a caption's worth
-    /// of fact; the two durations are the numbers worth their own line.
+    /// Who, then how much, then how long. The name is drawn only where the page
+    /// has not already said it — your own profile's title carries it, while a
+    /// friend's card names them inside the page. The two durations sit under a
+    /// hairline, each half the width, so the card reads as one small table
+    /// instead of three lines of different sizes.
     private var details: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             if let name {
                 Text(name)
                     .font(.title3.weight(.semibold))
@@ -1950,10 +2004,13 @@ private struct ProfileStatsHeader: View {
                     .minimumScaleFactor(0.75)
             }
             Text(counts)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .font(name == nil ? .headline : .subheadline)
+                .foregroundStyle(name == nil ? .primary : .secondary)
                 .lineLimit(2)
-            HStack(alignment: .top, spacing: 24) {
+            Rectangle()
+                .fill(Palette.hairline)
+                .frame(height: 1)
+            HStack(alignment: .top, spacing: 12) {
                 if showsDays { metric("Days watched", daysValue) }
                 metric("Chapters read", chaptersValue)
             }
@@ -1985,11 +2042,20 @@ private struct ProfileStatsHeader: View {
         stats?.chaptersRead?.formatted() ?? "—"
     }
 
+    /// One figure with the label it belongs to. Each takes half the line, so the
+    /// pair lines up with the card's edges however wide the numbers get.
     private func metric(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label.uppercased()).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-            Text(value).font(.title3.monospacedDigit().weight(.semibold))
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label.uppercased())
+                .font(.caption2.weight(.semibold))
+                .tracking(0.6)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.title2.monospacedDigit().weight(.semibold))
+                .contentTransition(.numericText())
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: value)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }
@@ -2045,12 +2111,14 @@ private struct ProfileStatistics: View {
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 16) {
                 if available.count > 1 {
+                    // The system's own control, the same one Settings uses: on
+                    // iOS 26 it draws its own Liquid Glass, so it takes no
+                    // surface of ours on top of the panel's.
                     Picker("Statistics", selection: picked) {
                         ForEach(available) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .modifier(LedgerControlGlass())
                 }
                 ProfileStatisticsSection(kind: kind, stats: details)
             }
@@ -2058,9 +2126,13 @@ private struct ProfileStatistics: View {
             .padding(.bottom, 8)
         } label: {
             HStack(spacing: 8) {
+                // A `DisclosureGroup` draws its label in the secondary style,
+                // so the heading states `Color.primary` rather than the
+                // hierarchical style that would be dimmed: the section's name is
+                // the card's title, not a caption beside its chevron.
                 Text("Statistics")
                     .font(.headline)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 Text(headline(kind: kind, details: details))
                     .font(.subheadline)
@@ -2092,6 +2164,7 @@ private struct ProfileStatistics: View {
 private struct ProfileStatisticsSection: View {
     let kind: Kind
     let stats: ProfileMediaStats
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The statuses in the order a list groups them, each with the strength the
     /// proportion bar and its dot read at: one tint at five strengths, rather
@@ -2146,16 +2219,22 @@ private struct ProfileStatisticsSection: View {
                     value: $0.ledgerDecimal(0...1))
             },
         ].compactMap { $0 }
-        return HStack(alignment: .top, spacing: 20) {
+        return HStack(alignment: .top, spacing: 12) {
             ForEach(metrics) { item in
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(item.label.uppercased())
-                        .font(.caption2.weight(.medium))
+                        .font(.caption2.weight(.semibold))
+                        .tracking(0.6)
                         .foregroundStyle(.secondary)
                     Text(item.value)
-                        .font(.title3.weight(.semibold))
+                        .font(.title2.weight(.semibold))
                         .monospacedDigit()
+                        // Switching kind or waiting for the numbers counts them
+                        // into place instead of swapping one string for another.
+                        .contentTransition(.numericText())
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: item.value)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
             }
         }
@@ -2173,27 +2252,34 @@ private struct ProfileStatisticsSection: View {
     private var proportion: some View {
         let shown = statuses.filter { ($0.count ?? 0) > 0 }
         return GeometryReader { geometry in
-            let gaps = CGFloat(max(shown.count - 1, 0)) * 2
+            let gaps = CGFloat(max(shown.count - 1, 0)) * 3
             let width = max(geometry.size.width - gaps, 0)
-            HStack(spacing: 2) {
+            HStack(spacing: 3) {
                 ForEach(shown) { status in
-                    Rectangle()
+                    Capsule()
                         .fill(.tint)
-                        .frame(width: max(width * CGFloat(status.count ?? 0) / CGFloat(max(total, 1)), 2))
+                        .frame(
+                            width: max(width * CGFloat(status.count ?? 0) / CGFloat(max(total, 1)), 3),
+                            height: 10)
                         .opacity(status.strength)
                 }
             }
+            .frame(width: geometry.size.width, height: 10, alignment: .leading)
         }
-        .frame(height: 8)
-        .clipShape(Capsule())
+        .frame(height: 10)
         .accessibilityHidden(true)
     }
 
     /// The counts, each with the dot its slice of the bar carries, so the row
-    /// and the bar name the same thing twice in two ways a reader can use.
+    /// and the bar name the same thing twice in two ways a reader can use. A
+    /// hairline between rows gives the five figures the look of a table rather
+    /// than a column of loose text, which is what the panel is.
     private var statusRows: some View {
         VStack(spacing: 0) {
-            ForEach(statuses) { status in
+            ForEach(Array(statuses.enumerated()), id: \.element.id) { index, status in
+                if index > 0 {
+                    Rectangle().fill(Palette.hairline).frame(height: 1)
+                }
                 HStack(spacing: 10) {
                     Circle()
                         .fill(.tint)
@@ -2204,10 +2290,13 @@ private struct ProfileStatisticsSection: View {
                     Spacer(minLength: 8)
                     Text(status.count?.formatted() ?? "—")
                         .monospacedDigit()
+                        .fontWeight(.medium)
+                        .contentTransition(.numericText())
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: status.count)
                         .foregroundStyle(status.count == nil ? Color.secondary : Color.primary)
                 }
                 .font(.subheadline)
-                .padding(.vertical, 7)
+                .padding(.vertical, 8)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(
                     status.count.map { "\(status.label), \($0)" } ?? "\(status.label), count unavailable")
@@ -2442,5 +2531,24 @@ extension View {
                 }
             }
             .onSubmit(of: .search) { SearchRecents.remember(text.wrappedValue) }
+    }
+}
+
+
+
+/// A thin bar across the top edge of a page while it is being read again. A
+/// list reads every page without holding the pull gesture, so once the gesture
+/// ends nothing on the screen says a refresh is still running; this says it
+/// until the last page lands. The system's own indeterminate bar, so it moves
+/// the way a progress bar moves everywhere else on the platform.
+struct LedgerLoadBar: View {
+    var label = "Refreshing"
+
+    var body: some View {
+        ProgressView()
+            .progressViewStyle(.linear)
+            .tint(Palette.border)
+            .frame(height: 2)
+            .accessibilityLabel(label)
     }
 }

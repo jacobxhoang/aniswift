@@ -491,16 +491,19 @@ struct BehaviorSettingsScreen: View {
                 .settingsRow()
                 Toggle("Open Links In-App", isOn: $openLinksInApp)
                     .sensoryFeedback(.selection, trigger: openLinksInApp)
+                    .ledgerSwitch()
                     .settingsRow()
             }
             Section {
                 Toggle("Ask for Score After Watching an Anime", isOn: $asksForScore)
                     .sensoryFeedback(.selection, trigger: asksForScore)
+                    .ledgerSwitch()
                     .settingsRow()
             }
             Section {
                 Toggle("Show Adult Content", isOn: $showsAdultContent)
                     .sensoryFeedback(.selection, trigger: showsAdultContent)
+                    .ledgerSwitch()
                     .settingsRow()
                     // The cache holds what the last answer was, so switching off
                     // would still show it: the next screen asks again instead.
@@ -511,6 +514,7 @@ struct BehaviorSettingsScreen: View {
             Section {
                 Toggle("Enable Preferred Launch Screen", isOn: $usesPreferredLaunch)
                     .sensoryFeedback(.selection, trigger: usesPreferredLaunch)
+                    .ledgerSwitch()
                     .settingsRow()
                 if usesPreferredLaunch {
                     Picker("Preferred Screen", selection: $launchTab) {
@@ -709,6 +713,7 @@ struct LockSettingsScreen: View {
             Section {
                 Toggle("Lock with Face ID / Passcode", isOn: $lockEnabled)
                     .sensoryFeedback(.selection, trigger: lockEnabled)
+                    .ledgerSwitch()
                     .settingsRow()
             } footer: {
                 Text(
@@ -795,6 +800,7 @@ private struct LaunchToggle: View {
     var body: some View {
         Toggle(section.rawValue, isOn: $isOn)
             .sensoryFeedback(.selection, trigger: isOn)
+            .ledgerSwitch()
             .settingsRow()
     }
 }
@@ -813,6 +819,7 @@ private struct PreferenceToggle: View {
     var body: some View {
         Toggle(title, isOn: $isOn)
             .sensoryFeedback(.selection, trigger: isOn)
+            .ledgerSwitch()
             .settingsRow()
     }
 }
