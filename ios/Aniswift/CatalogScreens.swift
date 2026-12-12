@@ -430,39 +430,6 @@ struct ListsScreen: View {
         }
         .onChange(of: filter) { _, value in ListFilter.remember(value, kind: kind) }
         .scrollDismissesKeyboard(.interactively)
-        // A list syncs every page of itself after the pull gesture has already
-        // ended, so a bar at the top of the content is what says the read is
-        // still running. It is an inset rather than an overlay: an overlay is
-        // anchored to the list's own frame, which extends under the navigation
-        // bar, so the bar was drawn behind the large title and travelled with
-        // the pull. An inset sits in the safe area the first row starts from, so
-        // it stays where it is while the list rubber-bands beneath it. The
-        // animation is scoped to the bar, so no row moves when it comes or goes.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            ZStack {
-                if showsLoadBar {
-                    LedgerLoadBar(label: "Reading your \(kind.label.lowercased()) list")
-                        .transition(.opacity)
-                }
-            }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showsLoadBar)
-        }
-        // A read that is running, or one that just finished: the bar holds on for
-        // a moment after the last page lands, so a quick refresh still says that
-        // it happened.
-        .task(id: store.listIsSyncing(kind)) {
-            guard store.listIsSyncing(kind) else {
-                if let until = loadBarUntil {
-                    let remaining = until.timeIntervalSinceNow
-                    if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
-                }
-                loadBarUntil = nil
-                return
-            }
-            loadBarUntil = .now.addingTimeInterval(0.9)
-            try? await Task.sleep(for: .seconds(0.9))
-            loadBarUntil = nil
-        }
         .prefetchingPosters(filteredEntries) { $0.title.image }
         // The airing rows name the episode that is really next once AniList's
         // schedule for them is in, so it is read in one request whenever the set
@@ -510,7 +477,10 @@ struct ListsScreen: View {
     @ViewBuilder
     private var syncStatus: some View {
         if store.listIsSyncing(kind) {
-            Label("Syncing \(kind.label.lowercased()) list…", systemImage: "arrow.triangle.2.circlepath")
+            // A read that is running says nothing in the list's footer: the rows
+            // are already the answer, and a note over them only flickers as the
+            // pages land.
+            EmptyView()
         } else if let failure = store.listFailures[kind] {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Sync interrupted. \(failure)")
@@ -520,10 +490,6 @@ struct ListsScreen: View {
             }
         } else if store.nextList[kind] != nil {
             Text("More entries available")
-        } else if let date = store.lastListSync(kind) {
-            Text("Last synced \(date, style: .relative) ago")
-        } else {
-            Text("Showing saved list")
         }
     }
 

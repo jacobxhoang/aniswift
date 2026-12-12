@@ -370,11 +370,17 @@ struct PersonScreen: View {
                         // The credit line a biography ends with reads as a
                         // footnote under the prose, the way a character's does.
                         let split = BiographyCredit.split(about)
-                        BiographyText(text: split.body)
-                        if let credit = split.credit {
-                            Text(credit).font(.footnote).foregroundStyle(.secondary)
+                        // The prose and its links take the page's own inset, the
+                        // way a character's biography does: without it the text
+                        // ran to the screen's edge under the name.
+                        VStack(alignment: .leading, spacing: 6) {
+                            BiographyText(text: split.body)
+                            if let credit = split.credit {
+                                Text(credit).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Divider().padding(.top, 6)
                         }
-                        Divider().padding(.top, 6)
+                        .padding(.horizontal, LedgerLayout.inset)
                     }
                     if !roles.isEmpty { roleList }
                     ForEach(Kind.allCases) { kind in creditList(kind) }
@@ -386,6 +392,9 @@ struct PersonScreen: View {
                 }
             }
             .padding(.vertical, 16)
+            // The page's last row ends above the tab bar rather than under it,
+            // so the roles and credits a reader scrolls to are the row they see.
+            .padding(.bottom, LedgerLayout.inset)
             .frame(maxWidth: 800)
             .frame(maxWidth: .infinity)
         }

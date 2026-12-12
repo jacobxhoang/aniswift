@@ -526,7 +526,7 @@ enum Palette {
     /// reads almost as black as the page, so the cards are tinted a step up:
     /// about the system's grouped card in dark, and a trace of black on the
     /// white canvas so a card keeps an edge in light.
-    static let heroTint = adaptive(UIColor(white: 0, alpha: 0.04), UIColor(white: 1, alpha: 0.16))
+    static let heroTint = adaptive(UIColor(white: 0, alpha: 0.055), UIColor(white: 1, alpha: 0.085))
     /// The same lift, one step quieter, for every ordinary panel: a card that is
     /// the same black as the page behind it carries no shape at all, and this is
     /// what makes the app's surfaces read the way a system card does.
@@ -832,18 +832,17 @@ extension View {
 /// Every panel in the app shares one radius and one surface, so a card, a sort
 /// group and a notice line up instead of meeting at 12, 14 and 16. On iOS 26
 /// the panel itself is glass; earlier systems keep the shape in a material.
-@ViewBuilder
 func ledgerPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
-    if #available(iOS 26.0, *) {
-        glassEffect(.regular.tint(Palette.panelTint), in: .rect(cornerRadius: radius))
-    } else {
-        background(.thinMaterial, in: .rect(cornerRadius: radius))
-            .overlay {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(Palette.hairline)
-                    .allowsHitTesting(false)
-            }
-    }
+    // A flat card rather than glass: the glass's own backdrop lightened every
+    // panel to a grey the page never asked for, and one fill keeps a card the
+    // same shade in both appearances, so the signed-out panel reads darker
+    // than the page instead of lighter than it.
+    background(Palette.panelTint, in: .rect(cornerRadius: radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Palette.hairline)
+                .allowsHitTesting(false)
+        }
 }
 
 /// A card that must not be glass: a list of rows to read, or a group holding
@@ -867,14 +866,16 @@ func ledgerFlatPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
 /// untinted, glass over the black page is as dark as the page itself.
 @ViewBuilder
 func ledgerHeroPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
-    if #available(iOS 26.0, *) {
-        glassEffect(.regular.tint(Palette.heroTint), in: .rect(cornerRadius: radius))
-    } else {
-        // The system's secondary background rather than the grouped one: the
-        // grouped colour is white, which a white canvas would swallow, while
-        // this one is a step off the page in both appearances.
-        background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: radius))
-    }
+    // A flat card, one shade below the page's ordinary panels, rather than
+    // glass: the Liquid Glass backdrop read as a light grey over the black
+    // page, while these two cards are the page's subject and are meant to sit
+    // darker than the surface under them.
+    background(Palette.heroTint, in: .rect(cornerRadius: radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Palette.hairline)
+                .allowsHitTesting(false)
+        }
 }
 
 /// The panel behind a notice: the copy a screen keeps while the provider is
@@ -1323,8 +1324,10 @@ struct AccountScreen: View {
                     // subject, so they sit in one glass group: on iOS 26 the
                     // system's container is what lets two neighbouring glass
                     // shapes read as one surface instead of stacking two edges
-                    // against each other.
-                    VStack(alignment: .leading, spacing: LedgerLayout.sectionGap) {
+                    // against each other. The two sit a glass group's own spacing
+                    // apart, which is what lets their edges blend; the section gap
+                    // kept them far enough to read as two cards again.
+                    VStack(alignment: .leading, spacing: LedgerLayout.gap) {
                         // The page's own title already says whose profile this is,
                         // so the card opens on the numbers instead of saying the
                         // name a second time in a smaller size.
@@ -2054,15 +2057,21 @@ private struct ProfileStatsHeader: View {
     }
 
     /// One figure with the label it belongs to. Each takes half the line, so the
-    /// pair lines up with the card's edges however wide the numbers get.
+    /// pair lines up with the card's edges however wide the numbers get; a label
+    /// that is too wide for its half shrinks rather than wrapping, so the two
+    /// figures stay on one baseline instead of one dropping under a two-line label.
     private func metric(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label.uppercased())
                 .font(.caption2.weight(.semibold))
-                .tracking(0.6)
+                .tracking(0.4)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .foregroundStyle(.secondary)
             Text(value)
                 .font(.title2.monospacedDigit().weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .contentTransition(.numericText())
                 .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: value)
         }

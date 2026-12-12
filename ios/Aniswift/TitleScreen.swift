@@ -2527,6 +2527,11 @@ struct ListEditor: View {
             .frame(maxWidth: .infinity)
             .background(Palette.sheet)
         }
+        // The bar appears at the sheet's own speed. The sheet animates its
+        // detent while the bar was inserted at once, so the button slid in at a
+        // pace that did not match the panel it belongs to.
+        .animation(.snappy(duration: 0.22), value: askingForScore)
+        .animation(.snappy(duration: 0.22), value: busy)
         .onChange(of: error) { _, value in
             if let value { store.message = value }
         }
