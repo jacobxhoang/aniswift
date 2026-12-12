@@ -50,6 +50,7 @@ its own.
 | Source | Used for |
 | --- | --- |
 | MyAnimeList | OAuth sign-in, private lists and list edits |
+| MyAnimeList pages | Statistics, friends, favorites and recent updates, scraped from the profile, favorites and history pages |
 | Tenrai | Preferred catalog source for search, rankings, details, reviews and stacks |
 | Jikan Edge | Catalog fallback and public friends, favorites, statistics and activity |
 | AniList | Settings → AniList: sign-in and a read-only view of the account's lists |

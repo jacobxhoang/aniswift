@@ -191,6 +191,48 @@ struct ProfileStats: Codable {
         animeDetails = anime.map { ProfileMediaStats($0, kind: .anime) }
         mangaDetails = manga.map { ProfileMediaStats($0, kind: .manga) }
     }
+
+    /// The account's own statistics, as MyAnimeList publishes them to
+    /// `users/@me`: the source of truth for the one profile the app can read
+    /// with a token, where the public provider had only a copy a week old to
+    /// serve. MyAnimeList publishes anime statistics alone, so the manga totals
+    /// are left out rather than guessed at, and the statistics panel says it has
+    /// none.
+    init?(myAnimeList statistics: Fields) {
+        guard let anime: Fields = statistics.read("anime_statistics") else { return nil }
+        let statuses = Kind.anime.statuses
+        let counts: [String: Int?] = [
+            statuses[0]: anime.read("num_items_watching"),
+            "completed": anime.read("num_items_completed"),
+            "on_hold": anime.read("num_items_on_hold"),
+            "dropped": anime.read("num_items_dropped"),
+            statuses.last!: anime.read("num_items_plan_to_watch"),
+        ]
+        let known = counts.compactMapValues { $0 }
+        let days: Double? = anime.read("num_days_watched")
+        let episodes: Int? = anime.read("num_episodes")
+        let mean: Double? = anime.read("mean_score")
+        let total: Int? = anime.read("num_items")
+        animeCount = total ?? known.values.reduce(0, +)
+        mangaCount = nil
+        daysWatched = days
+        chaptersRead = nil
+        animeDetails = ProfileMediaStats(
+            statusCounts: known, meanScore: mean, days: days, progress: episodes, volumes: nil)
+        mangaDetails = nil
+    }
+
+    /// The two kinds' totals, as a parsed page or a provider gives them, so the
+    /// statistics can come from whichever source carries both.
+    init(animeCount: Int?, mangaCount: Int?, daysWatched: Double?, chaptersRead: Int?,
+         animeDetails: ProfileMediaStats?, mangaDetails: ProfileMediaStats?) {
+        self.animeCount = animeCount
+        self.mangaCount = mangaCount
+        self.daysWatched = daysWatched
+        self.chaptersRead = chaptersRead
+        self.animeDetails = animeDetails
+        self.mangaDetails = mangaDetails
+    }
 }
 
 struct ProfileMediaStats: Codable {
@@ -216,6 +258,17 @@ struct ProfileMediaStats: Codable {
             ? fields.read("episodesWatched", "episodes_watched", "episodes")
             : fields.read("chaptersRead", "chapters_read", "chapters")
         volumes = fields.read("volumesRead", "volumes_read", "volumes")
+    }
+
+    /// The totals the account's own statistics give, so MyAnimeList's shape can
+    /// fill the same value the public provider's does.
+    init(statusCounts: [String: Int], meanScore: Double?, days: Double?,
+         progress: Int?, volumes: Int?) {
+        self.statusCounts = statusCounts
+        self.meanScore = meanScore
+        self.days = days
+        self.progress = progress
+        self.volumes = volumes
     }
 }
 

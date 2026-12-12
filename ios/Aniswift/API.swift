@@ -128,6 +128,22 @@ protocol APIClient: AnyObject {
     func isNameResolved(_ title: Title) -> Bool
     func cachedDetail(_ title: Title) -> Fields?
     func savedDetail(_ title: Title) -> (fields: Fields, savedAt: Date)?
+    /// A profile's statistics, read from the page MyAnimeList serves.
+    func profileStatistics(for name: String) async throws -> ProfileStats
+    /// A profile's friends, read from the page MyAnimeList serves.
+    func profileFriends(for name: String) async throws -> [Friend]
+    /// A profile's favorites of one kind, read from the page MyAnimeList serves.
+    func profileFavorites(for name: String, kind: Kind) async throws -> [Title]
+    /// A profile's own anime or manga list, read from the list page
+    /// MyAnimeList serves, which carries every row as JSON in `data-items`.
+    func profileList(for name: String, kind: Kind) async throws -> [FriendUpdate]
+    /// A profile's recent list updates, read from the history page MyAnimeList
+    /// serves: what the friends feed draws, one friend at a time.
+    func profileUpdates(for name: String) async throws -> [FriendUpdate]
+    /// A profile's favorite characters, read from the favorites page.
+    func profileFavoriteCharacters(for name: String) async throws -> [CharacterReference]
+    /// A profile's favorite people, read from the favorites page.
+    func profileFavoritePeople(for name: String) async throws -> [PersonReference]
     func clearCatalogCache()
 
     func interestStacks(for title: Title, page: Int, refresh: Bool) async throws -> Page<InterestStack>
@@ -196,6 +212,9 @@ final class API: APIClient {
         let query = Self.safeQuery(query)
         let publicUserData = path.hasPrefix("users/")
         let cacheKey = Self.url(publicUserData ? jikan : tenrai, path, query)
+        // Public user data is kept for the minute the other user reads are, not
+        // the catalogue's five: a friend list or a profile that changed on
+        // MyAnimeList would otherwise sit behind a copy for five minutes.
         let lifetime = publicUserData ? Self.userLifetime : Self.catalogLifetime
         if !refresh, let (date, result) = cached[cacheKey], Date().timeIntervalSince(date) < lifetime { return result }
         if let pending = catalogRequests[cacheKey] {
@@ -695,6 +714,466 @@ final class API: APIClient {
         guard hasSession else { return nil }
         let fields = try await privateRequest("users/@me", [.init(name: "fields", value: "id,name,picture")])
         return try account(from: fields)
+    }
+
+    /// A profile's friends, scraped from the page MyAnimeList serves: the one
+    /// list of the account's friends that the page carries, so a friend added
+    /// on MyAnimeList is drawn from the page rather than from a copy.
+    func profileFriends(for name: String) async throws -> [Friend] {
+        let html = try await profilePage(for: name)
+        let friends = ProfilePage.friends(in: html)
+        guard !friends.isEmpty else {
+            throw APIError(status: 0, message: "\(name)'s friends could not be read.")
+        }
+        return friends
+    }
+
+    /// A profile's favorite characters and people, scraped from the favorites
+    /// page MyAnimeList serves: each entry names its id, its picture and its
+    /// name, beside the series it comes from.
+    func profileFavoriteCharacters(for name: String) async throws -> [CharacterReference] {
+        let html = try await favoritesPage(for: name)
+        let rows = ProfilePage.characterFavorites(in: html)
+        guard !rows.isEmpty else {
+            throw APIError(status: 0, message: "\(name)'s favorite characters could not be read.")
+        }
+        return rows
+    }
+
+    func profileFavoritePeople(for name: String) async throws -> [PersonReference] {
+        let html = try await favoritesPage(for: name)
+        let rows = ProfilePage.personFavorites(in: html)
+        guard !rows.isEmpty else {
+            throw APIError(status: 0, message: "\(name)'s favorite people could not be read.")
+        }
+        return rows
+    }
+
+    /// The favorites page MyAnimeList serves for a profile.
+    private func favoritesPage(for name: String) async throws -> String {
+        guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://myanimelist.net/profile/\(user)/favorites")
+        else { throw APIError(status: 0, message: "That profile name cannot be read.") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, page) = try await URLSession.shared.data(for: request)
+        guard let http = page as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let html = String(data: data, encoding: .utf8)
+        else {
+            throw APIError(status: (page as? HTTPURLResponse)?.statusCode ?? 0,
+                           message: "The favorites page for \(name) could not be read from MyAnimeList.")
+        }
+        return html
+    }
+
+    /// A profile's own anime or manga list, scraped from the page MyAnimeList
+    /// serves: the page carries every row as JSON in its `data-items` attribute,
+    /// so the whole list arrives in one request rather than a page at a time.
+    func profileList(for name: String, kind: Kind) async throws -> [FriendUpdate] {
+        guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(
+                string: "https://myanimelist.net/\(kind == .anime ? "animelist" : "mangalist")/\(user)")
+        else { throw APIError(status: 0, message: "That profile name cannot be read.") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, page) = try await URLSession.shared.data(for: request)
+        guard let http = page as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let html = String(data: data, encoding: .utf8)
+        else {
+            throw APIError(status: (page as? HTTPURLResponse)?.statusCode ?? 0,
+                           message: "\(name)'s \(kind.rawValue) list could not be read from MyAnimeList.")
+        }
+        let rows = ProfilePage.list(in: html, kind: kind, friend: name)
+        guard !rows.isEmpty else {
+            throw APIError(status: 0, message: "\(name)'s \(kind.rawValue) list is empty on the page.")
+        }
+        return rows
+    }
+
+    /// A profile's recent list updates, scraped from the history page
+    /// MyAnimeList serves: each row names the title, its picture, the date, the
+    /// status, the progress and the score, so the feed draws what the page draws.
+    func profileUpdates(for name: String) async throws -> [FriendUpdate] {
+        guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://myanimelist.net/profile/\(user)/history")
+        else { throw APIError(status: 0, message: "That profile name cannot be read.") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, page) = try await URLSession.shared.data(for: request)
+        guard let http = page as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let html = String(data: data, encoding: .utf8)
+        else {
+            throw APIError(status: (page as? HTTPURLResponse)?.statusCode ?? 0,
+                           message: "\(name)'s history could not be read from MyAnimeList.")
+        }
+        let updates = ProfilePage.updates(in: html, name: name)
+        guard !updates.isEmpty else {
+            throw APIError(status: 0, message: "\(name) has no recent updates on the page.")
+        }
+        return updates
+    }
+
+    /// A profile's favorites of one kind, scraped from the favorites page
+    /// MyAnimeList serves: each entry names its title, its picture and the
+    /// address it opens, so a favorite is drawn from the page itself.
+    func profileFavorites(for name: String, kind: Kind) async throws -> [Title] {
+        guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://myanimelist.net/profile/\(user)/favorites")
+        else { throw APIError(status: 0, message: "That profile name cannot be read.") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, page) = try await URLSession.shared.data(for: request)
+        guard let http = page as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let html = String(data: data, encoding: .utf8)
+        else {
+            throw APIError(status: (page as? HTTPURLResponse)?.statusCode ?? 0,
+                           message: "\(name)'s favorites could not be read from MyAnimeList.")
+        }
+        let titles = ProfilePage.favorites(in: html, kind: kind)
+        guard !titles.isEmpty else {
+            throw APIError(status: 0, message: "\(name) has no favorite \(kind.rawValue) on the page.")
+        }
+        return titles
+    }
+
+    /// The page MyAnimeList serves for a profile, as a browser asks for it.
+    private func profilePage(for name: String) async throws -> String {
+        guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://myanimelist.net/profile/\(user)")
+        else { throw APIError(status: 0, message: "That profile name cannot be read.") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, page) = try await URLSession.shared.data(for: request)
+        guard let http = page as? HTTPURLResponse else {
+            throw APIError(status: 0, message: "MyAnimeList did not respond.")
+        }
+        guard (200..<300).contains(http.statusCode), let html = String(data: data, encoding: .utf8) else {
+            throw APIError(status: http.statusCode,
+                           message: "The page for \(name) could not be read from MyAnimeList.")
+        }
+        return html
+    }
+
+    /// A profile's statistics, scraped from the page MyAnimeList serves to a
+    /// browser. The API publishes anime totals alone, and the public provider had
+    /// only a copy a week old, so the page is read for both kinds at once.
+    /// MyAnimeList answers a client it does not take for a browser with its
+    /// challenge page instead of the statistics, so that answer is a failure
+    /// rather than an empty profile.
+    func profileStatistics(for name: String) async throws -> ProfileStats {
+        let html = try await profilePage(for: name)
+        guard let stats = ProfilePage.statistics(in: html) else {
+            throw APIError(status: 0, message: "The statistics on \(name)'s profile could not be read.")
+        }
+        return stats
+    }
+
+    /// The browser the Profile page is asked as, because MyAnimeList serves the
+    /// page to a browser and answers anything else with a challenge.
+    private static let browserAgent =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 "
+        + "(KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
+
+    /// The statistics MyAnimeList draws on a profile page: the two blocks under
+    /// the header, one for anime and one for manga, each with the days, the mean
+    /// score and the count of every status.
+    private enum ProfilePage {
+        static func statistics(in html: String) -> ProfileStats? {
+            guard let start = html.range(of: "<div class=\"stats anime\">", options: .caseInsensitive) else {
+                return nil
+            }
+            let rest = String(html[start.lowerBound...])
+            let anime: String
+            let manga: String?
+            if let split = rest.range(of: "<div class=\"stats manga\">", options: .caseInsensitive) {
+                anime = String(rest[..<split.lowerBound])
+                manga = String(rest[split.lowerBound...])
+            } else {
+                anime = rest
+                manga = nil
+            }
+            let days = decimal(#"fn-grey2 fw-n">Days: </span>([\d.,]+)"#, in: anime)
+            let mean = decimal(#"score-label[^>]*>([\d.,]+)"#, in: anime)
+            guard let animeCount = number(#"fn-grey2">Total Entries</span><span[^>]*>([\d,]+)"#, in: anime)
+            else { return nil }
+            let chapters = manga.flatMap { number(#"fn-grey2">Chapters</span><span[^>]*>([\d,]+)"#, in: $0) }
+            let volumes = manga.flatMap { number(#"fn-grey2">Volumes</span><span[^>]*>([\d,]+)"#, in: $0) }
+            return ProfileStats(
+                animeCount: animeCount,
+                mangaCount: manga.flatMap { number(#"fn-grey2">Total Entries</span><span[^>]*>([\d,]+)"#, in: $0) },
+                daysWatched: days,
+                chaptersRead: chapters,
+                animeDetails: ProfileMediaStats(
+                    statusCounts: statuses(in: anime, kind: .anime), meanScore: mean, days: days,
+                    progress: number(#"fn-grey2">Episodes</span><span[^>]*>([\d,]+)"#, in: anime),
+                    volumes: nil),
+                mangaDetails: manga.map { page in
+                    ProfileMediaStats(
+                        statusCounts: statuses(in: page, kind: .manga),
+                        meanScore: decimal(#"score-label[^>]*>([\d.,]+)"#, in: page),
+                        days: decimal(#"fn-grey2 fw-n">Days: </span>([\d.,]+)"#, in: page),
+                        progress: chapters, volumes: volumes)
+                })
+        }
+
+        /// The friends a profile page draws, each beside their picture and with
+        /// the name the link names, so the list comes from the page rather than
+        /// from a copy the provider kept.
+        static func friends(in html: String) -> [Friend] {
+            let pattern =
+                #"class="icon-friend[^"]*"[^>]*?(?:data-bg|src)="([^"]+)"[^>]*>([^<]+)</a>"#
+            return all(pattern, in: html).compactMap { pair in
+                guard pair.count == 2 else { return nil }
+                return Friend(name: pair[1], avatar: URL(string: pair[0]))
+            }
+        }
+
+        /// The rows of a profile's own list, read from the `data-items`
+        /// attribute the list page carries: every entry names its status, score,
+        /// progress, the date it last changed and the title it holds, so the
+        /// whole list arrives in one request rather than a page at a time.
+        static func list(in html: String, kind: Kind, friend name: String) -> [FriendUpdate] {
+            guard let open = html.range(of: "data-items=\""),
+                  let close = html.range(of: "\"", range: open.upperBound..<html.endIndex)
+            else { return [] }
+            var json = String(html[open.upperBound..<close.lowerBound])
+            for (entity, mark) in [
+                ("&quot;", "\""), ("&#039;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"),
+            ] {
+                json = json.replacingOccurrences(of: entity, with: mark)
+            }
+            guard let data = json.data(using: .utf8),
+                  let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+            else { return [] }
+            let friend = Friend(name: name, avatar: nil)
+            return entries.compactMap { entry in
+                guard let id = entry[kind == .anime ? "anime_id" : "manga_id"] as? Int,
+                      let title = entry["\(kind.rawValue)_title"] as? String
+                else { return nil }
+                let code = entry["status"] as? Int ?? 1
+                let status: String
+                if code == 2 {
+                    status = "completed"
+                } else if code == 3 {
+                    status = "on_hold"
+                } else if code == 4 {
+                    status = "dropped"
+                } else if code == 6 {
+                    status = kind == .anime ? "plan_to_watch" : "plan_to_read"
+                } else {
+                    status = kind == .anime ? "watching" : "reading"
+                }
+                let progress = entry["num_watched_episodes"] as? Int
+                    ?? entry["num_chapters_read"] as? Int ?? 0
+                let total = entry[kind == .anime ? "anime_num_episodes" : "manga_num_chapters"] as? Int ?? 0
+                let date = (entry["updated_at"] as? TimeInterval)
+                    .map { Date(timeIntervalSince1970: $0).ISO8601Format() } ?? ""
+                let fields = rowFields(
+                    id: id, title: title, image: "", date: date,
+                    status: status, progress: progress, total: total,
+                    score: entry["score"] as? Int ?? 0)
+                guard let fields, let resolved = Title(fields, kind: kind) else { return nil }
+                return FriendUpdate(friend: friend, title: resolved, fields: fields)
+            }
+        }
+
+        /// The recent updates a profile page draws for each kind, so a friend's
+        /// activity is read from their own page rather than from a copy. Each row
+        /// names the title, its picture, the date, the status, the progress and
+        /// the score, in the shape the feed's rows already draw.
+        static func updates(in html: String, name: String) -> [FriendUpdate] {
+            let friend = Friend(name: name, avatar: nil)
+            var updates: [FriendUpdate] = []
+            for kind in Kind.allCases {
+                guard let start = html.range(of: "<div class=\"updates \(kind.rawValue)",
+                                            options: .caseInsensitive)
+                else { continue }
+                let rest = String(html[start.lowerBound...])
+                let block =
+                    rest.range(of: "<div class=\"updates ", options: .caseInsensitive)
+                    .map { String(rest[..<$0.lowerBound]) } ?? rest
+                for row in block.components(separatedBy: "<div class=\"statistics-updates").dropFirst() {
+                    guard let id = first(#"/\#(kind.rawValue)/(\d+)/"#, in: row).flatMap(Int.init),
+                          let image = first(#"data-src="([^"]+)""#, in: row),
+                          let title = first(#"alt="([^"]*)""#, in: row),
+                          let date = first(#"<span class="fl-r fn-grey2">([^<]+)</span>"#, in: row)
+                    else { continue }
+                    let line = first(#"<div class="fn-grey2">(.*?)</div>"#, in: row) ?? ""
+                    let words = first(#"\s*([A-Za-z][A-Za-z -]*?)\s*(?:<span|·|$)"#, in: line) ?? ""
+                    let fields = rowFields(
+                        id: id, title: title, image: image, date: date,
+                        status: statusKey(words),
+                        progress: first(#"<span class="text[^"]*">(\d+)</span>"#, in: line).flatMap(Int.init) ?? 0,
+                        total: first(#"/(\d+)</span>"#, in: line).flatMap(Int.init) ?? 0,
+                        score: first(#"score-(\d+)"#, in: line).flatMap(Int.init) ?? 0)
+                    guard let fields, let resolved = Title(fields, kind: kind) else { continue }
+                    updates.append(FriendUpdate(friend: friend, title: resolved, fields: fields))
+                }
+            }
+            return updates
+        }
+
+        /// The status a row names in words, as the key the list and the feed
+        /// file the same entry under.
+        private static func statusKey(_ words: String) -> String {
+            let spoken = words.trimmingCharacters(in: .whitespaces).lowercased()
+            if spoken.hasPrefix("plan to") { return spoken.replacingOccurrences(of: " ", with: "_") }
+            switch spoken {
+            case "on-hold", "on hold": return "on_hold"
+            case "watching", "reading", "completed", "dropped": return spoken
+            default: return "watching"
+            }
+        }
+
+        /// One update row as the page names it, read through the decoder every
+        /// other title page already uses, so the feed is built from the same
+        /// value it draws from a provider's payload.
+        private static func rowFields(id: Int, title: String, image: String, date: String,
+                                      status: String, progress: Int, total: Int, score: Int) -> Fields? {
+            let parts = [
+                #""id": \#(id)"#,
+                #""title": "\#(escaped(title))""#,
+                #""main_picture": {"large": "\#(escaped(image))"}"#,
+                #""status": "\#(status)""#,
+                #""progress": \#(progress)"#,
+                #""total": \#(total)"#,
+                #""score": \#(score)"#,
+                #""updated_at": "\#(escaped(date))""#,
+            ]
+            guard let data = ("{" + parts.joined(separator: ", ") + "}").data(using: .utf8) else { return nil }
+            return try? JSONDecoder().decode(Fields.self, from: data)
+        }
+
+        private static func escaped(_ text: String) -> String {
+            text.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+        }
+
+        /// The favorite characters a profile page draws, each beside the series
+        /// they come from, so the rail reads from the page itself.
+        static func characterFavorites(in html: String) -> [CharacterReference] {
+            references(in: html, box: "character").compactMap { row in
+                let json =
+                    #"{"id": \#(row.id), "name": "\#(escaped(row.name))", "image": "\#(escaped(row.image))"}"#
+                guard let fields = try? JSONDecoder().decode(Fields.self, from: Data(json.utf8)) else {
+                    return nil
+                }
+                return CharacterReference(fields)
+            }
+        }
+
+        /// The favorite people a profile page draws, each beside the title they
+        /// worked on, so the rail reads from the page itself.
+        static func personFavorites(in html: String) -> [PersonReference] {
+            references(in: html, box: "person").compactMap { row in
+                let json =
+                    #"{"id": \#(row.id), "name": "\#(escaped(row.name))", "image": "\#(escaped(row.image))"}"#
+                guard let fields = try? JSONDecoder().decode(Fields.self, from: Data(json.utf8)) else {
+                    return nil
+                }
+                return PersonReference(fields)
+            }
+        }
+
+        private struct FavoriteReference {
+            let id: Int
+            let name: String
+            let image: String
+        }
+
+        /// One box of a favorites page, read for the id, picture and name of
+        /// each entry.
+        private static func references(in html: String, box: String) -> [FavoriteReference] {
+            guard let start = html.range(of: "<div class=\"boxlist-container \(box)",
+                                        options: .caseInsensitive)
+            else { return [] }
+            let rest = String(html[start.lowerBound...])
+            let block =
+                rest.range(of: "<div class=\"boxlist-container ", options: .caseInsensitive)
+                .map { String(rest[..<$0.lowerBound]) } ?? rest
+            let pattern =
+                #"<a href="https://myanimelist\.net/\#(box)/(\d+)/[^"]*">"#
+                + #"\s*<img[^>]*?data-src="([^"]+)"[^>]*alt="([^"]*)""#
+            return all(pattern, in: block).compactMap { row in
+                guard row.count == 3, let id = Int(row[0]) else { return nil }
+                return FavoriteReference(id: id, name: row[2], image: row[1])
+            }
+        }
+
+        /// The titles a profile has favorited in one kind, from the rail the
+        /// favorites page draws under the kind's heading. Each entry names its
+        /// id, its picture and its name, so a favorite reads as the same title
+        /// the list rows draw.
+        static func favorites(in html: String, kind: Kind) -> [Title] {
+            guard let start = html.range(
+                of: "<div class=\"boxlist-container \(kind.rawValue)", options: .caseInsensitive)
+            else { return [] }
+            let rest = String(html[start.lowerBound...])
+            let block =
+                rest.range(of: "<div class=\"boxlist-container ", options: .caseInsensitive)
+                .map { String(rest[..<$0.lowerBound]) } ?? rest
+            let pattern =
+                #"<a href="https://myanimelist\.net/\#(kind.rawValue)/(\d+)/[^"]*">"#
+                + #"\s*<img[^>]*?(?:src|data-src)="([^"]+)"[^>]*alt="([^"]*)""#
+            return all(pattern, in: block).compactMap { row in
+                guard row.count == 3, let id = Int(row[0]) else { return nil }
+                return title(id: id, name: row[2], image: row[1], kind: kind)
+            }
+        }
+
+        /// One favorite as the page's own HTML names it, read through the
+        /// decoder every other title page already uses, so the rail is built
+        /// from the same `Title` value.
+        private static func title(id: Int, name: String, image: String, kind: Kind) -> Title? {
+            let escaped =
+                name.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            let json = #"{"id": \#(id), "title": "\#(escaped)", "main_picture": {"large": "\#(image)"}}"#
+            guard let fields = try? JSONDecoder().decode(Fields.self, from: Data(json.utf8)) else { return nil }
+            return Title(fields, kind: kind)
+        }
+
+        /// The count beside each status of a kind, keyed by the class the page
+        /// draws it with, which is the status the app files it under.
+        private static func statuses(in block: String, kind: Kind) -> [String: Int] {
+            let pattern =
+                #"class="[^"]*circle \#(kind.rawValue) (watching|completed|on_hold|dropped|plan_to_\w+)"#
+                + #"[^>]*>[^<]*</a>\s*<span[^>]*>([\d,]+)</span>"#
+            var counts: [String: Int] = [:]
+            for pair in all(pattern, in: block) where pair.count == 2 {
+                guard let count = Int(pair[1].replacingOccurrences(of: ",", with: "")) else { continue }
+                counts[pair[0]] = count
+            }
+            return counts
+        }
+
+        private static func number(_ pattern: String, in block: String) -> Int? {
+            first(pattern, in: block).flatMap { Int($0.replacingOccurrences(of: ",", with: "")) }
+        }
+
+        private static func decimal(_ pattern: String, in block: String) -> Double? {
+            first(pattern, in: block).flatMap { Double($0.replacingOccurrences(of: ",", with: "")) }
+        }
+
+        private static func first(_ pattern: String, in text: String) -> String? {
+            all(pattern, in: text).first?.first
+        }
+
+        private static func all(_ pattern: String, in text: String) -> [[String]] {
+            guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            else { return [] }
+            let whole = NSRange(text.startIndex..., in: text)
+            return expression.matches(in: text, range: whole).compactMap { match in
+                (1..<match.numberOfRanges).compactMap { index in
+                    Range(match.range(at: index), in: text).map { String(text[$0]) }
+                }
+            }
+        }
     }
 
     func signOut() throws {

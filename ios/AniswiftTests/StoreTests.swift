@@ -37,6 +37,43 @@ private final class StubAPI: APIClient {
         return account
     }
 
+    func profileStatistics(for name: String) async throws -> ProfileStats {
+        if let failure { throw failure }
+        return ProfileStats(
+            animeCount: 0, mangaCount: 0, daysWatched: 0, chaptersRead: 0,
+            animeDetails: nil, mangaDetails: nil)
+    }
+
+    func profileFriends(for name: String) async throws -> [Friend] {
+        if let failure { throw failure }
+        return []
+    }
+
+    func profileFavorites(for name: String, kind: Kind) async throws -> [Title] {
+        if let failure { throw failure }
+        return []
+    }
+
+    func profileUpdates(for name: String) async throws -> [FriendUpdate] {
+        if let failure { throw failure }
+        return []
+    }
+
+    func profileList(for name: String, kind: Kind) async throws -> [FriendUpdate] {
+        if let failure { throw failure }
+        return []
+    }
+
+    func profileFavoriteCharacters(for name: String) async throws -> [CharacterReference] {
+        if let failure { throw failure }
+        return []
+    }
+
+    func profileFavoritePeople(for name: String) async throws -> [PersonReference] {
+        if let failure { throw failure }
+        return []
+    }
+
     func signIn(clientID: String) async throws -> Account { account }
 
     func signOut() throws { hasSession = false }

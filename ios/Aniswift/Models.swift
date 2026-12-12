@@ -367,6 +367,13 @@ struct Friend: Identifiable, Hashable, Codable {
         self.name = name
         avatar = fields.image
     }
+
+    /// A friend as a profile page names them, beside their picture, so the list
+    /// the page draws is the list the app already knows how to draw.
+    init(name: String, avatar: URL?) {
+        self.name = name
+        self.avatar = avatar
+    }
 }
 
 struct FriendUpdate: Identifiable, Codable {

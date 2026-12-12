@@ -65,9 +65,11 @@ final class Store {
     private static let feedOlderPageLimit = 2
     /// What one drawn page holds before the next one is asked for by scrolling.
     private static let feedPageTarget = 12
-    /// A saved feed older than this is refreshed when the tab is opened, so a
-    /// snapshot from an earlier run cannot keep the feed short for good.
-    private static let feedWindow: TimeInterval = 10 * 60
+    /// A saved feed older than this is refreshed when the tab is opened. It is the
+    /// same minute the public user data is kept for: a feed that was read ten
+    /// minutes ago used to stay as it was when the tab came back, which read as
+    /// the feed never updating.
+    private static let feedWindow: TimeInterval = 60
 
     init() {
         api = API()
@@ -110,6 +112,10 @@ final class Store {
         if let pending = profileRequests[key] { return await pending.value.loaded }
 
         let cached = profile(for: name)
+        // A pull is a request for fresh numbers, and so is an open after the
+        // profile's own window has lapsed. Only a page opened inside the window
+        // is answered from what is kept, so the Profile no longer goes quiet for
+        // fifteen minutes after its last read.
         let needsStats = refresh || cached.stats?.isFresh != true || cached.stats?.value.hasDetailedStatistics != true
         let needsFavorites = refresh || cached.favorites?.isFresh != true
         guard needsStats || needsFavorites else { return true }
@@ -129,12 +135,13 @@ final class Store {
         let outcome = await task.value
         profileRequests[key] = nil
 
-        if outcome.loaded, !outcome.stale {
+        if outcome.loaded {
             clearPublicBackoff(backoffKey)
             profileStatuses[key] = nil
         } else {
+            // The note is only drawn when the profile has nothing to draw: a
+            // profile that fell back to the provider still has its figures.
             var status = profileStatuses[key] ?? PublicDataStatus()
-            status.isShowingSavedData = true
             status.failure = outcome.failure
             status.savedAt = outcome.savedAt ?? status.savedAt
             profileStatuses[key] = status
@@ -234,17 +241,58 @@ final class Store {
 
     private func loadProfileStats(_ name: String, refresh: Bool) async -> Result<ProfileStatsFetch?, Error> {
         do {
-            let response = try await api.catalog("users/\(name)/statistics", [], refresh: refresh)
-            guard let data: Fields = response.read("data"), let stats = ProfileStats(data) else {
-                return .failure(APIError(status: 0, message: "The profile statistics could not be read."))
+            // A profile's statistics are scraped from the page MyAnimeList
+            // serves, which carries both kinds and the current figures: the API
+            // publishes anime totals alone and the public provider had only a
+            // copy a week old, so the page is the one source that names what
+            // the reader sees today.
+            let stats = try await api.profileStatistics(for: name)
+            return .success(ProfileStatsFetch(stats: stats, freshness: CatalogFreshness()))
+        } catch let scrapeError {
+            // A page MyAnimeList will not serve falls back to the public
+            // provider, which may be serving an older copy. The failure stays
+            // on the profile it belongs to: the app-wide notice is drawn over
+            // whatever screen is open, so a statistics failure raised here was
+            // reported over the Feed, whose rows had all loaded.
+            do {
+                let response = try await api.catalog("users/\(name)/statistics", [], refresh: refresh)
+                guard let data: Fields = response.read("data"), let stats = ProfileStats(data) else {
+                    return .failure(scrapeError)
+                }
+                return .success(ProfileStatsFetch(stats: stats, freshness: CatalogFreshness(response.read("meta"))))
+            } catch {
+                return .failure(scrapeError)
             }
-            return .success(ProfileStatsFetch(stats: stats, freshness: CatalogFreshness(response.read("meta"))))
-        } catch {
-            return .failure(error)
         }
     }
 
     private func loadProfileFavorites(_ name: String, refresh: Bool) async -> Result<ProfileFavoritesFetch?, Error> {
+        do {
+            // A profile's favorites are scraped from the page MyAnimeList serves,
+            // so a favorite added there is drawn without waiting for a copy. The
+            // characters and people it draws stay with the provider until their
+            // own rail is read from the same page.
+            let titles = try await withThrowingTaskGroup(of: (Kind, [Title]).self) { group in
+                for kind in Kind.allCases {
+                    group.addTask { (kind, try await self.api.profileFavorites(for: name, kind: kind)) }
+                }
+                var favorites: [Kind: [Title]] = [:]
+                for try await (kind, rows) in group { favorites[kind] = rows }
+                return favorites
+            }
+            await resolveNames(in: titles.values.flatMap { $0 })
+            // The characters and people a profile favors are scraped beside the
+            // titles, from the same page, so the whole favorites rail reads
+            // from MyAnimeList rather than half of it from a copy.
+            async let characterRows = api.profileFavoriteCharacters(for: name)
+            async let personRows = api.profileFavoritePeople(for: name)
+            return .success(ProfileFavoritesFetch(
+                favorites: titles, characters: (try? await characterRows) ?? [],
+                people: (try? await personRows) ?? [], freshness: CatalogFreshness()))
+        } catch {
+            // A page the app cannot read falls back to the public provider,
+            // which keeps the favorites, their characters and people together.
+        }
         do {
             let response = try await api.catalog("users/\(name)/favorites", [], refresh: refresh)
             guard let data: Fields = response.read("data") else {
@@ -888,10 +936,11 @@ final class Store {
             feedPageStalled = false
             saveFriendFeed()
 
-            // A stray friend whose list is private should not put the whole feed
-            // behind a note, so only an empty page says so.
-            if stale || (failures > 0 && unique(updates).isEmpty) {
-                markFeedSavedData(message: failures > 0 ? "Could not refresh the feed." : nil,
+            // The note only says the page could not be refreshed, so a page with
+            // rows never carries one: the rows are what the reader came for, and
+            // a page read from the provider's older copy still draws them.
+            if unique(updates).isEmpty, failures > 0 {
+                markFeedSavedData(message: "Could not refresh the feed.",
                                   savedAt: providerFetchedAt ?? feedStatus.savedAt)
             } else {
                 clearFeedSavedData()
@@ -899,7 +948,11 @@ final class Store {
         } catch {
             guard !Task.isCancelled, accountGeneration == generation else { return }
             feedPageStalled = true
-            markFeedSavedData(message: failureMessage(error), savedAt: feedStatus.savedAt)
+            // The page keeps the rows it is showing, so the note is only drawn
+            // when there is no row at all to keep.
+            if activity.isEmpty {
+                markFeedSavedData(message: failureMessage(error), savedAt: feedStatus.savedAt)
+            }
         }
     }
 
@@ -943,6 +996,13 @@ final class Store {
                     // friends are six requests in flight rather than six tasks
                     // queueing up to parse their payloads on the main thread.
                     group.addTask {
+                        // A friend's recent updates are scraped from their own
+                        // history page, so the feed draws them without waiting
+                        // for a copy. A page the app cannot read falls back to
+                        // the provider that serves that friend.
+                        if let updates = try? await self.api.profileUpdates(for: friend.name) {
+                            return (updates, CatalogFreshness())
+                        }
                         do {
                             let rows = try await self.api.friendUpdates(friend, refresh: refresh)
                             return (rows.updates, rows.freshness)
@@ -974,7 +1034,18 @@ final class Store {
         guard !batch.isEmpty else { return nil }
         let answered = await withTaskGroup(of: (FriendHistoryCursor, Page<FriendUpdate>?).self) { group in
             for cursor in batch {
-                group.addTask { (cursor, try? await self.historyPage(cursor)) }
+                group.addTask {
+                    // A friend's list page carries their whole list, so an older
+                    // page of the feed reads it from their own list rather than
+                    // from a copy. A list the app cannot read falls back to the
+                    // provider's history page for that friend.
+                    if let rows = try? await self.api.profileList(
+                        for: cursor.friend.name, kind: cursor.kind)
+                    {
+                        return (cursor, Page(items: rows, more: false))
+                    }
+                    return (cursor, try? await self.historyPage(cursor))
+                }
             }
             // Every cursor answers, with nil for a page that could not be read, so
             // the bookkeeping can tell a finished list from a failed request.
@@ -1044,6 +1115,14 @@ final class Store {
     private func loadListBatch(
         _ friend: Friend, kind: Kind, from page: Int, pages: Int, limit: Int, refresh: Bool
     ) async -> FriendListBatch {
+        // A friend's list page carries their whole list as JSON, so the first
+        // batch is the whole list and there is no page left to ask for. A list
+        // the app cannot read falls back to the provider's pages.
+        if page <= 1, let rows = try? await api.profileList(for: friend.name, kind: kind),
+           !rows.isEmpty
+        {
+            return FriendListBatch(items: rows, nextPage: nil, total: rows.count, failure: nil)
+        }
         var items: [FriendUpdate] = []
         var next = page
         var total: Int? = nil
@@ -1091,6 +1170,16 @@ final class Store {
     }
 
     private func friendList(_ user: Account, refresh: Bool) async throws -> (friends: [Friend], freshness: CatalogFreshness) {
+        // A profile's friends are scraped from the page MyAnimeList serves, so a
+        // friend added there is drawn without waiting for a copy. A page the app
+        // cannot read falls back to the public provider, which is the one the
+        // pull was told to refresh.
+        if let scraped = try? await api.profileFriends(for: user.name) {
+            return (unique(scraped.filter { $0.id != user.name.lowercased() }), CatalogFreshness())
+        }
+        // A pull asks the network outright. A friend added on MyAnimeList used to
+        // stay hidden for the catalogue's five-minute copy, even after the reader
+        // pulled, because only the activity read was told to refresh.
         let response = try await api.catalog("users/\(user.name)/friends", [], refresh: refresh)
         guard let entries: [Fields] = response.read("data") else {
             throw APIError(status: 0, message: "Could not load friends.")
