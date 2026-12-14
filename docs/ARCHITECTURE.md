@@ -136,11 +136,11 @@ State ownership:
 
 | Provider | Base URL | Role |
 | --- | --- | --- |
-| MyAnimeList v2 | `https://api.myanimelist.net/v2` (OAuth: `https://myanimelist.net/v1/oauth2`) | Sign-in, identity, private lists, list edits, and the account's own statistics (`anime_statistics`) |
+| MyAnimeList v2 | `https://api.myanimelist.net/v2` (OAuth: `https://myanimelist.net/v1/oauth2`) | Sign-in, identity, private lists, list edits, the account's own statistics (`anime_statistics`), and friends' public lists for the feed |
 | Tenrai | `https://api.tenrai.org/v1` | Preferred catalog: search, seasons, rankings, details, relations, cast, reviews, themes, genres, stacks |
-| Jikan Edge | `https://jikan.lucashdo.com/v1` | **All** `users/*` data (statistics, favorites, friends, activity, public lists) and catalog fallback |
+| Jikan Edge | `https://jikan.lucashdo.com/v1` | Catalog fallback, and the public page reads behind MyAnimeList's own |
 | AniList | `https://graphql.anilist.co` (OAuth: `https://anilist.co/api/v2/oauth/authorize`) | Settings → AniList: sign-in and a **read-only** view of the account's lists, plus the next-episode schedule it publishes, which needs no session |
-| MyAnimeList profile pages | `https://myanimelist.net/profile/{name}`, `…/favorites`, `…/history`, scraped as a browser | Statistics, friends, favorites and recent updates for both kinds |
+| MyAnimeList profile pages | `https://myanimelist.net/profile/{name}/`, `…/friends`, `…/favorites`, loaded by a hidden `WKWebView` | Statistics, friends and favorites for both kinds, read before the provider |
 
 Schema differences, confirmed with live read-only requests:
 

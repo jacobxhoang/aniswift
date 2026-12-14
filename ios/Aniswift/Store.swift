@@ -159,11 +159,12 @@ final class Store {
         let (stats, favorites) = await (statsResult, favoritesResult)
 
         var updated = profile(for: name)
-        var loaded = true
         var stale = false
         var failure: String?
         var providerFetchedAt: Date?
         var wrote = false
+        var statsFailed = false
+        var favoritesFailed = false
 
         switch stats {
         case .success(.some(let fetch)):
@@ -174,7 +175,11 @@ final class Store {
         case .success(.none):
             break
         case .failure(let error):
-            loaded = false
+            // One read failing is not the profile failing: a friend whose
+            // statistics could not be read still has their favorites, list and
+            // friends, so the page draws those and its totals say they are
+            // unknown rather than the page claiming it is unavailable.
+            statsFailed = true
             failure = failureMessage(error)
         }
 
@@ -189,9 +194,12 @@ final class Store {
         case .success(.none):
             break
         case .failure(let error):
-            loaded = false
+            favoritesFailed = true
             failure = failureMessage(error)
         }
+
+        // The page is only unavailable when neither part could be drawn.
+        let loaded = !(statsFailed && favoritesFailed)
 
         if wrote {
             profiles[name.lowercased()] = updated
@@ -240,58 +248,54 @@ final class Store {
     }
 
     private func loadProfileStats(_ name: String, refresh: Bool) async -> Result<ProfileStatsFetch?, Error> {
-        do {
-            // A profile's statistics are scraped from the page MyAnimeList
-            // serves, which carries both kinds and the current figures: the API
-            // publishes anime totals alone and the public provider had only a
-            // copy a week old, so the page is the one source that names what
-            // the reader sees today.
-            let stats = try await api.profileStatistics(for: name)
-            return .success(ProfileStatsFetch(stats: stats, freshness: CatalogFreshness()))
-        } catch let scrapeError {
-            // A page MyAnimeList will not serve falls back to the public
-            // provider, which may be serving an older copy. The failure stays
-            // on the profile it belongs to: the app-wide notice is drawn over
-            // whatever screen is open, so a statistics failure raised here was
-            // reported over the Feed, whose rows had all loaded.
-            do {
-                let response = try await api.catalog("users/\(name)/statistics", [], refresh: refresh)
-                guard let data: Fields = response.read("data"), let stats = ProfileStats(data) else {
-                    return .failure(scrapeError)
-                }
-                return .success(ProfileStatsFetch(stats: stats, freshness: CatalogFreshness(response.read("meta"))))
-            } catch {
-                return .failure(scrapeError)
+        // The profile page is read first, because it carries both kinds and the
+        // current figures; the public provider only had a copy a week old to
+        // give. A page that does not load falls back to the account's own
+        // statistics when the profile is the reader's own, and then to the
+        // provider, so a profile's totals are never left out because a page
+        // could not be read.
+        if let scraped = try? await api.profileStatistics(for: name) {
+            return .success(ProfileStatsFetch(stats: scraped, freshness: CatalogFreshness()))
+        }
+        if account?.name.caseInsensitiveCompare(name) == .orderedSame {
+            // The page is the one source that carries both kinds with their
+            // days, so a page that does not load leaves the reader's own
+            // figures to the API and to their own list: MyAnimeList publishes
+            // anime statistics to `users/@me` and no manga statistics at all,
+            // and the reader's manga list names the manga side.
+            async let anime = api.myStatistics()
+            async let manga = api.myMangaStats()
+            let own = try? await anime
+            let list = try? await manga
+            if let own {
+                let stats = ProfileStats(
+                    animeCount: own.animeCount, mangaCount: list?.mangaCount,
+                    daysWatched: own.daysWatched, chaptersRead: list?.chaptersRead,
+                    animeDetails: own.animeDetails, mangaDetails: list?.mangaDetails)
+                return .success(ProfileStatsFetch(stats: stats, freshness: CatalogFreshness()))
             }
+        }
+        do {
+            let response = try await api.catalog("users/\(name)/statistics", [], refresh: refresh)
+            guard let data: Fields = response.read("data"), let stats = ProfileStats(data) else {
+                return .failure(APIError(status: 0, message: "The profile statistics could not be read."))
+            }
+            return .success(ProfileStatsFetch(stats: stats, freshness: CatalogFreshness(response.read("meta"))))
+        } catch {
+            return .failure(error)
         }
     }
 
     private func loadProfileFavorites(_ name: String, refresh: Bool) async -> Result<ProfileFavoritesFetch?, Error> {
-        do {
-            // A profile's favorites are scraped from the page MyAnimeList serves,
-            // so a favorite added there is drawn without waiting for a copy. The
-            // characters and people it draws stay with the provider until their
-            // own rail is read from the same page.
-            let titles = try await withThrowingTaskGroup(of: (Kind, [Title]).self) { group in
-                for kind in Kind.allCases {
-                    group.addTask { (kind, try await self.api.profileFavorites(for: name, kind: kind)) }
-                }
-                var favorites: [Kind: [Title]] = [:]
-                for try await (kind, rows) in group { favorites[kind] = rows }
-                return favorites
-            }
-            await resolveNames(in: titles.values.flatMap { $0 })
-            // The characters and people a profile favors are scraped beside the
-            // titles, from the same page, so the whole favorites rail reads
-            // from MyAnimeList rather than half of it from a copy.
-            async let characterRows = api.profileFavoriteCharacters(for: name)
-            async let personRows = api.profileFavoritePeople(for: name)
+        // The favorites page is read first, all four rails from the one page,
+        // so a favorite added on MyAnimeList is drawn without waiting for a
+        // copy. A page the request cannot reach falls back to the provider, so
+        // the shelves are never left out because of a failed request.
+        if let scraped = try? await api.profileFavorites(for: name) {
+            await resolveNames(in: scraped.titles.values.flatMap { $0 })
             return .success(ProfileFavoritesFetch(
-                favorites: titles, characters: (try? await characterRows) ?? [],
-                people: (try? await personRows) ?? [], freshness: CatalogFreshness()))
-        } catch {
-            // A page the app cannot read falls back to the public provider,
-            // which keeps the favorites, their characters and people together.
+                favorites: scraped.titles, characters: scraped.characters,
+                people: scraped.people, freshness: CatalogFreshness()))
         }
         do {
             let response = try await api.catalog("users/\(name)/favorites", [], refresh: refresh)
@@ -996,18 +1000,20 @@ final class Store {
                     // friends are six requests in flight rather than six tasks
                     // queueing up to parse their payloads on the main thread.
                     group.addTask {
-                        // A friend's recent updates are scraped from their own
-                        // history page, so the feed draws them without waiting
-                        // for a copy. A page the app cannot read falls back to
-                        // the provider that serves that friend.
-                        if let updates = try? await self.api.profileUpdates(for: friend.name) {
-                            return (updates, CatalogFreshness())
-                        }
+                        // MyAnimeList's own API serves a user's public lists
+                        // with the account's token, newest change first, so the
+                        // feed's rows come from it; the public provider stands
+                        // behind it for a list MyAnimeList will not serve.
                         do {
-                            let rows = try await self.api.friendUpdates(friend, refresh: refresh)
+                            let rows = try await self.api.friendActivity(friend, refresh: refresh)
                             return (rows.updates, rows.freshness)
                         } catch {
-                            return (nil, CatalogFreshness())
+                            do {
+                                let rows = try await self.api.friendUpdates(friend, refresh: refresh)
+                                return (rows.updates, rows.freshness)
+                            } catch {
+                                return (nil, CatalogFreshness())
+                            }
                         }
                     }
                 }
@@ -1034,18 +1040,7 @@ final class Store {
         guard !batch.isEmpty else { return nil }
         let answered = await withTaskGroup(of: (FriendHistoryCursor, Page<FriendUpdate>?).self) { group in
             for cursor in batch {
-                group.addTask {
-                    // A friend's list page carries their whole list, so an older
-                    // page of the feed reads it from their own list rather than
-                    // from a copy. A list the app cannot read falls back to the
-                    // provider's history page for that friend.
-                    if let rows = try? await self.api.profileList(
-                        for: cursor.friend.name, kind: cursor.kind)
-                    {
-                        return (cursor, Page(items: rows, more: false))
-                    }
-                    return (cursor, try? await self.historyPage(cursor))
-                }
+                group.addTask { (cursor, try? await self.historyPage(cursor)) }
             }
             // Every cursor answers, with nil for a page that could not be read, so
             // the bookkeeping can tell a finished list from a failed request.
@@ -1115,14 +1110,6 @@ final class Store {
     private func loadListBatch(
         _ friend: Friend, kind: Kind, from page: Int, pages: Int, limit: Int, refresh: Bool
     ) async -> FriendListBatch {
-        // A friend's list page carries their whole list as JSON, so the first
-        // batch is the whole list and there is no page left to ask for. A list
-        // the app cannot read falls back to the provider's pages.
-        if page <= 1, let rows = try? await api.profileList(for: friend.name, kind: kind),
-           !rows.isEmpty
-        {
-            return FriendListBatch(items: rows, nextPage: nil, total: rows.count, failure: nil)
-        }
         var items: [FriendUpdate] = []
         var next = page
         var total: Int? = nil
@@ -1170,10 +1157,9 @@ final class Store {
     }
 
     private func friendList(_ user: Account, refresh: Bool) async throws -> (friends: [Friend], freshness: CatalogFreshness) {
-        // A profile's friends are scraped from the page MyAnimeList serves, so a
-        // friend added there is drawn without waiting for a copy. A page the app
-        // cannot read falls back to the public provider, which is the one the
-        // pull was told to refresh.
+        // The friends page is read first, so a friend added on MyAnimeList is
+        // drawn without waiting for a copy; Jikan Edge stays behind it for a
+        // page the request cannot reach.
         if let scraped = try? await api.profileFriends(for: user.name) {
             return (unique(scraped.filter { $0.id != user.name.lowercased() }), CatalogFreshness())
         }

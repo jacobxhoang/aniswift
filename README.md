@@ -49,10 +49,10 @@ its own.
 
 | Source | Used for |
 | --- | --- |
-| MyAnimeList | OAuth sign-in, private lists and list edits |
-| MyAnimeList pages | Statistics, friends, favorites and recent updates, scraped from the profile, favorites and history pages |
+| MyAnimeList | OAuth sign-in, private lists and list edits, the reader's own statistics and friends' public lists for the feed |
+| MyAnimeList pages | Statistics, friends and favorites, loaded by a web view's engine from the profile, friends and favorites pages |
 | Tenrai | Preferred catalog source for search, rankings, details, reviews and stacks |
-| Jikan Edge | Catalog fallback and public friends, favorites, statistics and activity |
+| Jikan Edge | Catalog fallback, and the public profile reads behind MyAnimeList's pages |
 | AniList | Settings → AniList: sign-in and a read-only view of the account's lists |
 | Device storage | Keychain tokens, list and feed snapshots, cached images and responses, preferences |
 

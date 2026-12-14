@@ -193,33 +193,62 @@ struct ProfileStats: Codable {
     }
 
     /// The account's own statistics, as MyAnimeList publishes them to
-    /// `users/@me`: the source of truth for the one profile the app can read
-    /// with a token, where the public provider had only a copy a week old to
-    /// serve. MyAnimeList publishes anime statistics alone, so the manga totals
-    /// are left out rather than guessed at, and the statistics panel says it has
-    /// none.
+    /// `users/@me`: the source of truth for the one profile the app reads
+    /// with a token, where the public provider keeps only a copy a week old.
+    /// Both kinds are published there, each with its own counts and its own
+    /// days, so the panel draws the two rather than the anime alone.
     init?(myAnimeList statistics: Fields) {
-        guard let anime: Fields = statistics.read("anime_statistics") else { return nil }
-        let statuses = Kind.anime.statuses
-        let counts: [String: Int?] = [
-            statuses[0]: anime.read("num_items_watching"),
-            "completed": anime.read("num_items_completed"),
-            "on_hold": anime.read("num_items_on_hold"),
-            "dropped": anime.read("num_items_dropped"),
-            statuses.last!: anime.read("num_items_plan_to_watch"),
-        ]
-        let known = counts.compactMapValues { $0 }
-        let days: Double? = anime.read("num_days_watched")
-        let episodes: Int? = anime.read("num_episodes")
-        let mean: Double? = anime.read("mean_score")
-        let total: Int? = anime.read("num_items")
-        animeCount = total ?? known.values.reduce(0, +)
-        mangaCount = nil
-        daysWatched = days
-        chaptersRead = nil
-        animeDetails = ProfileMediaStats(
-            statusCounts: known, meanScore: mean, days: days, progress: episodes, volumes: nil)
-        mangaDetails = nil
+        let anime: Fields? = statistics.read("anime_statistics")
+        let manga: Fields? = statistics.read("manga_statistics")
+        guard anime != nil || manga != nil else { return nil }
+        let animeCounts = anime.map { Self.statuses(in: $0, kind: .anime) } ?? [:]
+        let mangaCounts = manga.map { Self.statuses(in: $0, kind: .manga) } ?? [:]
+        if let anime {
+            animeCount = anime.read("num_items") ?? Self.total(animeCounts)
+            daysWatched = anime.read("num_days_watched", "days_watched")
+            animeDetails = ProfileMediaStats(
+                statusCounts: animeCounts, meanScore: anime.read("mean_score"),
+                days: anime.read("num_days_watched", "days_watched"),
+                progress: anime.read("num_episodes", "episodes"), volumes: nil)
+        } else {
+            animeCount = nil
+            daysWatched = nil
+            animeDetails = nil
+        }
+        if let manga {
+            mangaCount = manga.read("num_items") ?? Self.total(mangaCounts)
+            chaptersRead = manga.read("num_chapters_read", "chapters_read")
+            mangaDetails = ProfileMediaStats(
+                statusCounts: mangaCounts, meanScore: manga.read("mean_score"),
+                days: manga.read("num_days_read", "days_read"),
+                progress: manga.read("num_chapters_read", "chapters_read"),
+                volumes: manga.read("num_volumes_read", "volumes_read"))
+        } else {
+            mangaCount = nil
+            chaptersRead = nil
+            mangaDetails = nil
+        }
+    }
+
+    /// The count of every status a statistics block publishes, keyed the way the
+    /// app files an entry.
+    private static func statuses(in block: Fields, kind: Kind) -> [String: Int] {
+        let keys = kind == .anime
+            ? ["num_items_watching", "num_items_completed", "num_items_on_hold",
+               "num_items_dropped", "num_items_plan_to_watch"]
+            : ["num_items_reading", "num_items_completed", "num_items_on_hold",
+               "num_items_dropped", "num_items_plan_to_read"]
+        var counts: [String: Int] = [:]
+        for (status, key) in zip(kind.statuses, keys) {
+            let value: Int? = block.read(key)
+            if let value { counts[status] = value }
+        }
+        return counts
+    }
+
+    /// The total a block names, or the sum of its statuses when it names none.
+    private static func total(_ counts: [String: Int]) -> Int? {
+        counts.isEmpty ? nil : counts.values.reduce(0, +)
     }
 
     /// The two kinds' totals, as a parsed page or a provider gives them, so the
@@ -312,7 +341,11 @@ struct ProfileSnapshot: Codable {
 }
 
 enum ProfileCache {
-    private static let file = URL.cachesDirectory.appending(path: "Aniswift-profiles-v1.json")
+    /// The cached profiles, under a name that moves when a build can read more
+    /// of a profile than the copy it wrote: a build that could not read manga
+    /// left a copy with none, so that copy is refetched under the new name
+    /// rather than kept as if it were the whole profile.
+    private static let file = URL.cachesDirectory.appending(path: "Aniswift-profiles-v3.json")
 
     static func read() -> [String: ProfileSnapshot] {
         guard let data = try? Data(contentsOf: file) else { return [:] }

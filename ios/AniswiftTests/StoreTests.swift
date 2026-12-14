@@ -44,14 +44,33 @@ private final class StubAPI: APIClient {
             animeDetails: nil, mangaDetails: nil)
     }
 
+    func friendActivity(
+        _ friend: Friend, refresh: Bool
+    ) async throws -> (updates: [FriendUpdate], freshness: CatalogFreshness) {
+        if let failure { throw failure }
+        return ([], CatalogFreshness())
+    }
+
+    func myStatistics() async throws -> ProfileStats {
+        if let failure { throw failure }
+        return ProfileStats(
+            animeCount: 0, mangaCount: 0, daysWatched: 0, chaptersRead: 0,
+            animeDetails: nil, mangaDetails: nil)
+    }
+
+    func myMangaStats() async throws -> ProfileStats? {
+        if let failure { throw failure }
+        return nil
+    }
+
     func profileFriends(for name: String) async throws -> [Friend] {
         if let failure { throw failure }
         return []
     }
 
-    func profileFavorites(for name: String, kind: Kind) async throws -> [Title] {
+    func profileFavorites(for name: String) async throws -> ProfileFavoritesPage {
         if let failure { throw failure }
-        return []
+        return ProfileFavoritesPage()
     }
 
     func profileUpdates(for name: String) async throws -> [FriendUpdate] {
@@ -60,16 +79,6 @@ private final class StubAPI: APIClient {
     }
 
     func profileList(for name: String, kind: Kind) async throws -> [FriendUpdate] {
-        if let failure { throw failure }
-        return []
-    }
-
-    func profileFavoriteCharacters(for name: String) async throws -> [CharacterReference] {
-        if let failure { throw failure }
-        return []
-    }
-
-    func profileFavoritePeople(for name: String) async throws -> [PersonReference] {
         if let failure { throw failure }
         return []
     }

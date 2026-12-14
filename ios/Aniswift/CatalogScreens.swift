@@ -2054,9 +2054,16 @@ struct FriendsScreen: View {
                         FeedSkeleton().padding(rowInsets)
                     } else if store.activity.isEmpty, store.friendMessage == nil {
                         ContentUnavailableView {
-                            Label("No friend activity yet", systemImage: "person.2")
+                            // The page says which nothing it is showing: a feed
+                            // with no friends to read is not a feed whose friends
+                            // have been quiet, and telling the two apart is what
+                            // says which read to look at.
+                            Label(store.friends.isEmpty ? "No friends yet" : "No friend activity yet",
+                                  systemImage: "person.2")
                         } description: {
-                            Text("Recent updates from your MyAnimeList friends appear here.")
+                            Text(store.friends.isEmpty
+                                 ? "The people you follow on MyAnimeList appear here."
+                                 : "Recent updates from your MyAnimeList friends appear here.")
                         } actions: {
                             Button("Refresh") { Task { await store.loadFriends(reset: true) } }
                         }

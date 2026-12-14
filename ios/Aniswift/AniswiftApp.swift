@@ -632,7 +632,10 @@ struct SavedDataNote: View {
         var parts = ["Showing saved data"]
         if let message, !message.isEmpty { parts.append(message) }
         if let savedAt {
-            parts.append("Updated \(Self.relative.localizedString(for: savedAt, relativeTo: Date()))")
+            // A note names the day it was saved rather than how long ago: "a week
+            // ago" made the reader work out the date, and the page has the room
+            // for one.
+            parts.append("Updated \(savedAt.formatted(date: .abbreviated, time: .shortened))")
         }
         return parts.joined(separator: " · ")
     }
@@ -1600,11 +1603,6 @@ struct FriendProfileScreen: View {
                     .padding(.horizontal, LedgerLayout.inset)
                 } else if loading && !hasSavedProfile {
                     ProgressView("Loading profile").padding(.horizontal, LedgerLayout.inset)
-                } else if unavailable && !loading {
-                    LedgerProblem(message: "Some public profile details are unavailable.") {
-                        await load(refresh: true)
-                    }
-                    .padding(.horizontal, LedgerLayout.inset)
                 }
                 let listKinds = Kind.allCases.filter { profile.stats?.value.isListEmpty(for: $0) != true }
                 if !listKinds.isEmpty {
@@ -1679,11 +1677,6 @@ struct FriendProfileScreen: View {
                         .buttonStyle(LedgerTileButtonStyle())
                     }
                 }
-            }
-            .padding(.horizontal, LedgerLayout.inset)
-        } else if friendsUnavailable, !loadingFriends {
-            LedgerProblem(message: "This friend's friends are unavailable.") {
-                await loadFriendsList(refresh: true)
             }
             .padding(.horizontal, LedgerLayout.inset)
         }

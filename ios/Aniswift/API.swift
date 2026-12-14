@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import Security
 import UIKit
+import WebKit
 
 struct APIError: LocalizedError {
     let status: Int
@@ -94,6 +95,14 @@ private enum SessionKeychain {
     }
 }
 
+/// A profile's favorites as MyAnimeList's page carries them: the titles of both
+/// kinds, and the characters and the people beside them.
+struct ProfileFavoritesPage {
+    var titles: [Kind: [Title]] = [:]
+    var characters: [CharacterReference] = []
+    var people: [PersonReference] = []
+}
+
 /// The catalog and MyAnimeList surface the app runs on. `Store` holds one of
 /// these, so the sync, paging and cache paths can be exercised against a stub
 /// instead of the network.
@@ -128,22 +137,30 @@ protocol APIClient: AnyObject {
     func isNameResolved(_ title: Title) -> Bool
     func cachedDetail(_ title: Title) -> Fields?
     func savedDetail(_ title: Title) -> (fields: Fields, savedAt: Date)?
+    /// A friend's recent list activity, read from MyAnimeList's own API: the
+    /// public lists a user keeps are readable with the account's token.
+    func friendActivity(
+        _ friend: Friend, refresh: Bool
+    ) async throws -> (updates: [FriendUpdate], freshness: CatalogFreshness)
+    /// The account's own statistics, as `users/@me` publishes them.
+    func myStatistics() async throws -> ProfileStats
+    /// The account's own manga totals, counted from its own manga list, which
+    /// is where the reader's manga figures are published as data.
+    func myMangaStats() async throws -> ProfileStats?
     /// A profile's statistics, read from the page MyAnimeList serves.
     func profileStatistics(for name: String) async throws -> ProfileStats
     /// A profile's friends, read from the page MyAnimeList serves.
     func profileFriends(for name: String) async throws -> [Friend]
-    /// A profile's favorites of one kind, read from the page MyAnimeList serves.
-    func profileFavorites(for name: String, kind: Kind) async throws -> [Title]
+    /// A profile's favorites, read from the one favorites page MyAnimeList
+    /// serves: both kinds of title and the characters and people beside them,
+    /// so a profile costs one request rather than one per rail.
+    func profileFavorites(for name: String) async throws -> ProfileFavoritesPage
     /// A profile's own anime or manga list, read from the list page
     /// MyAnimeList serves, which carries every row as JSON in `data-items`.
     func profileList(for name: String, kind: Kind) async throws -> [FriendUpdate]
     /// A profile's recent list updates, read from the history page MyAnimeList
     /// serves: what the friends feed draws, one friend at a time.
     func profileUpdates(for name: String) async throws -> [FriendUpdate]
-    /// A profile's favorite characters, read from the favorites page.
-    func profileFavoriteCharacters(for name: String) async throws -> [CharacterReference]
-    /// A profile's favorite people, read from the favorites page.
-    func profileFavoritePeople(for name: String) async throws -> [PersonReference]
     func clearCatalogCache()
 
     func interestStacks(for title: Title, page: Int, refresh: Bool) async throws -> Page<InterestStack>
@@ -200,16 +217,20 @@ final class API: APIClient {
         }
         let fields = try? JSONDecoder().decode(Fields.self, from: data)
         guard (200..<300).contains(http.statusCode), let fields else {
-            throw APIError(status: http.statusCode, message: fields?.string("error") ?? "The request could not be completed.")
+            throw APIError(status: http.statusCode, message: Self.catalogErrorMessage(fields))
         }
         return (fields, data)
     }
 
+    nonisolated static func catalogErrorMessage(_ fields: Fields?) -> String {
+        let error: Fields? = fields?.read("error")
+        return error?.string("message") ?? fields?.string("error") ?? "The request could not be completed."
+    }
+
     func catalog(_ path: String, _ query: [URLQueryItem] = [], refresh: Bool = false) async throws -> Fields {
         try Task.checkCancellation()
-        // The safe copy is a different request from the unfiltered one, so the
-        // query decides the cache key as well as the URL.
-        let query = Self.safeQuery(query)
+        let showsAdult = UserDefaults.standard.object(forKey: SettingKey.showAdultContent) as? Bool ?? true
+        let query = Self.catalogQuery(query, path: path, showsAdult: showsAdult)
         let publicUserData = path.hasPrefix("users/")
         let cacheKey = Self.url(publicUserData ? jikan : tenrai, path, query)
         // Public user data is kept for the minute the other user reads are, not
@@ -224,7 +245,7 @@ final class API: APIClient {
         }
 
         let request = Task {
-            try await fetchCatalog(path, query, publicUserData: publicUserData)
+            try await fetchCatalog(path, query, publicUserData: publicUserData, refresh: refresh)
         }
         catalogRequests[cacheKey] = request
         defer { catalogRequests[cacheKey] = nil }
@@ -241,14 +262,14 @@ final class API: APIClient {
         return result
     }
 
-    /// The provider's own filter for adult titles, applied to whatever the caller
-    /// asked for while Settings hides them: search, a shelf, a facet and a stack
-    /// then answer with the safe copy. A request that asked for adult stacks
-    /// loses that answer rather than the flag it passed, and one that never
-    /// mentioned the filter is left alone.
-    private static func safeQuery(_ query: [URLQueryItem]) -> [URLQueryItem] {
-        let showsAdult = UserDefaults.standard.object(forKey: SettingKey.showAdultContent) as? Bool ?? true
-        guard !showsAdult else { return query }
+    /// A public request with no `sfw` flag, because Jikan Edge answers 400
+    /// `UNSUPPORTED_PARAMETER` on every `users/` route: Show Adult Content
+    /// filtered the catalog, and a flag it cannot check stopped the page from
+    /// loading at all rather than returning a copy to filter.
+    nonisolated static func catalogQuery(_ query: [URLQueryItem], path: String, showsAdult: Bool) -> [URLQueryItem] {
+        if path.hasPrefix("users/") || showsAdult {
+            return query.filter { $0.name != "sfw" && $0.name != "sfw-strict" }
+        }
         var filtered = query.filter { $0.name != "sfw" && $0.name != "sfw-strict" }
         filtered.append(URLQueryItem(name: "sfw", value: "true"))
         return filtered
@@ -259,7 +280,7 @@ final class API: APIClient {
     static var lastFailure: String?
 
     private func fetchCatalog(_ path: String, _ query: [URLQueryItem],
-                              publicUserData: Bool) async throws -> (Fields, Data) {
+                              publicUserData: Bool, refresh: Bool) async throws -> (Fields, Data) {
         // A producer or genre filter is served by the catalog of record alone:
         // the fallback says so itself — "producers is not supported on this
         // route" — so a filtered page waits on the first provider twice instead
@@ -270,7 +291,9 @@ final class API: APIClient {
             do {
                 let url = Self.url(base, path, query)
                 Self.lastFailure = nil
-                return try await request(URLRequest(url: url, timeoutInterval: base == tenrai ? 15 : 20))
+                let policy: URLRequest.CachePolicy = publicUserData && refresh
+                    ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
+                return try await request(URLRequest(url: url, cachePolicy: policy, timeoutInterval: base == tenrai ? 15 : 20))
             } catch {
                 try Task.checkCancellation()
                 Self.lastFailure = "\(base.absoluteString)/\(path) · \(error)"
@@ -716,37 +739,24 @@ final class API: APIClient {
         return try account(from: fields)
     }
 
-    /// A profile's friends, scraped from the page MyAnimeList serves: the one
-    /// list of the account's friends that the page carries, so a friend added
-    /// on MyAnimeList is drawn from the page rather than from a copy.
+    /// A profile's friends, scraped from the friends page MyAnimeList serves.
+    /// Jikan asks that page on its own with `?p=` paging, rather than the
+    /// preview block on the profile page, so the page names the whole list.
     func profileFriends(for name: String) async throws -> [Friend] {
-        let html = try await profilePage(for: name)
-        let friends = ProfilePage.friends(in: html)
-        guard !friends.isEmpty else {
-            throw APIError(status: 0, message: "\(name)'s friends could not be read.")
+        guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://myanimelist.net/profile/\(user)/friends")
+        else { throw APIError(status: 0, message: "That profile name cannot be read.") }
+        let html = try await page(url, name: name, expecting: [#"id="vm-friendlist""#, "icon-friend"])
+        // A page that is not the friends page carries no friends block at all,
+        // so the answer is a failed read rather than a friendless account; a
+        // page with the block and nobody in it answers with an empty list,
+        // which is the truth for an account that follows nobody.
+        guard html.contains(" - Friends - MyAnimeList.net")
+                || html.contains(#"id="vm-friendlist""#) || html.contains("icon-friend")
+        else {
+            throw APIError(status: 0, message: "The friends page for \(name) did not load.")
         }
-        return friends
-    }
-
-    /// A profile's favorite characters and people, scraped from the favorites
-    /// page MyAnimeList serves: each entry names its id, its picture and its
-    /// name, beside the series it comes from.
-    func profileFavoriteCharacters(for name: String) async throws -> [CharacterReference] {
-        let html = try await favoritesPage(for: name)
-        let rows = ProfilePage.characterFavorites(in: html)
-        guard !rows.isEmpty else {
-            throw APIError(status: 0, message: "\(name)'s favorite characters could not be read.")
-        }
-        return rows
-    }
-
-    func profileFavoritePeople(for name: String) async throws -> [PersonReference] {
-        let html = try await favoritesPage(for: name)
-        let rows = ProfilePage.personFavorites(in: html)
-        guard !rows.isEmpty else {
-            throw APIError(status: 0, message: "\(name)'s favorite people could not be read.")
-        }
-        return rows
+        return ProfilePage.friends(in: html)
     }
 
     /// The favorites page MyAnimeList serves for a profile.
@@ -754,17 +764,7 @@ final class API: APIClient {
         guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "https://myanimelist.net/profile/\(user)/favorites")
         else { throw APIError(status: 0, message: "That profile name cannot be read.") }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
-        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("text/html", forHTTPHeaderField: "Accept")
-        let (data, page) = try await URLSession.shared.data(for: request)
-        guard let http = page as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let html = String(data: data, encoding: .utf8)
-        else {
-            throw APIError(status: (page as? HTTPURLResponse)?.statusCode ?? 0,
-                           message: "The favorites page for \(name) could not be read from MyAnimeList.")
-        }
-        return html
+        return try await page(url, name: name, expecting: ["boxlist-container"])
     }
 
     /// A profile's own anime or manga list, scraped from the page MyAnimeList
@@ -816,43 +816,59 @@ final class API: APIClient {
         return updates
     }
 
-    /// A profile's favorites of one kind, scraped from the favorites page
-    /// MyAnimeList serves: each entry names its title, its picture and the
-    /// address it opens, so a favorite is drawn from the page itself.
-    func profileFavorites(for name: String, kind: Kind) async throws -> [Title] {
-        guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(string: "https://myanimelist.net/profile/\(user)/favorites")
-        else { throw APIError(status: 0, message: "That profile name cannot be read.") }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
-        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("text/html", forHTTPHeaderField: "Accept")
-        let (data, page) = try await URLSession.shared.data(for: request)
-        guard let http = page as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let html = String(data: data, encoding: .utf8)
-        else {
-            throw APIError(status: (page as? HTTPURLResponse)?.statusCode ?? 0,
-                           message: "\(name)'s favorites could not be read from MyAnimeList.")
+    /// A profile's favorites, scraped from the favorites page MyAnimeList
+    /// serves: both kinds of title and the characters and people beside them
+    /// all come from that page, so a profile costs one request rather than one
+    /// per rail. A page that carries none of them did not serve the profile,
+    /// so it is a failed read rather than a profile with no favorites.
+    func profileFavorites(for name: String) async throws -> ProfileFavoritesPage {
+        let html = try await favoritesPage(for: name)
+        var favorites = ProfileFavoritesPage()
+        for kind in Kind.allCases {
+            favorites.titles[kind] = ProfilePage.favorites(in: html, kind: kind)
         }
-        let titles = ProfilePage.favorites(in: html, kind: kind)
-        guard !titles.isEmpty else {
-            throw APIError(status: 0, message: "\(name) has no favorite \(kind.rawValue) on the page.")
+        favorites.characters = ProfilePage.characterFavorites(in: html)
+        favorites.people = ProfilePage.personFavorites(in: html)
+        let named = favorites.titles.values.contains { !$0.isEmpty }
+        guard named || !favorites.characters.isEmpty || !favorites.people.isEmpty else {
+            throw APIError(status: 0, message: "\(name)'s favorites were not in the page.")
         }
-        return titles
+        return favorites
     }
 
     /// The page MyAnimeList serves for a profile, as a browser asks for it.
     private func profilePage(for name: String) async throws -> String {
         guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(string: "https://myanimelist.net/profile/\(user)")
+              // Jikan asks the profile page with a trailing slash, which is the
+              // form MyAnimeList's own client requests: without it the page
+              // answered, but every request took a redirect first.
+              let url = URL(string: "https://myanimelist.net/profile/\(user)/")
         else { throw APIError(status: 0, message: "That profile name cannot be read.") }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        return try await page(
+            url, name: name, expecting: [#"<div id="anime-stats""#, #"<div class="stats anime""#])
+    }
+
+    /// A page MyAnimeList serves, loaded by the browser engine the site is
+    /// written for and, when that engine cannot load it, asked for as a
+    /// request: the site answers a plain request with an acceptance page that
+    /// carries none of the profile, so the browser is what a page is read
+    /// through, and the request is only the fallback behind it. `markers` name
+    /// what the page carries, so an acceptance page is not taken for it.
+    private func page(_ url: URL, name: String, expecting markers: [String]) async throws -> String {
+        if let html = try? await PageBrowser.shared.html(for: url, expecting: markers) {
+            return html
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 25)
         request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("text/html", forHTTPHeaderField: "Accept")
-        let (data, page) = try await URLSession.shared.data(for: request)
-        guard let http = page as? HTTPURLResponse else {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
             throw APIError(status: 0, message: "MyAnimeList did not respond.")
         }
-        guard (200..<300).contains(http.statusCode), let html = String(data: data, encoding: .utf8) else {
+        guard (200..<300).contains(http.statusCode),
+              let html = String(data: data, encoding: .utf8)
+        else {
             throw APIError(status: http.statusCode,
                            message: "The page for \(name) could not be read from MyAnimeList.")
         }
@@ -860,17 +876,158 @@ final class API: APIClient {
     }
 
     /// A profile's statistics, scraped from the page MyAnimeList serves to a
-    /// browser. The API publishes anime totals alone, and the public provider had
-    /// only a copy a week old, so the page is read for both kinds at once.
-    /// MyAnimeList answers a client it does not take for a browser with its
-    /// challenge page instead of the statistics, so that answer is a failure
-    /// rather than an empty profile.
+    /// browser. The API publishes anime totals alone, and the public provider
+    /// offers a copy a week old, so the page is read for both kinds at once.
+    /// A page that carries no totals did not serve the profile: MyAnimeList
+    /// answers a client it does not take for a browser with an acceptance page
+    /// that has none of the blocks, so that answer is a failed read rather
+    /// than a profile whose totals are nil.
     func profileStatistics(for name: String) async throws -> ProfileStats {
         let html = try await profilePage(for: name)
+        // A page that carries no totals cannot be drawn as a profile either: a
+        // list nobody can see and a page MyAnimeList would not serve both come
+        // back with nothing, so the read is left to the sources behind it
+        // rather than answered with nil totals.
         guard let stats = ProfilePage.statistics(in: html) else {
-            throw APIError(status: 0, message: "The statistics on \(name)'s profile could not be read.")
+            throw APIError(status: 0, message: "\(name)'s statistics were not in the page.")
         }
         return stats
+    }
+
+    /// The account's own statistics, from `users/@me` with the account's token:
+    /// the one profile MyAnimeList publishes as data rather than as a page, so
+    /// the reader's anime totals are drawn even when the page will not load.
+    /// MyAnimeList answers `anime_statistics` and leaves `manga_statistics`
+    /// out of the payload, so the manga side is the page's to give.
+    func myStatistics() async throws -> ProfileStats {
+        let fields = try await privateRequest(
+            "users/@me", [URLQueryItem(name: "fields", value: "anime_statistics")])
+        guard let fields, let stats = ProfileStats(myAnimeList: fields) else {
+            throw APIError(status: 0, message: "The account statistics could not be read.")
+        }
+        return stats
+    }
+
+    /// The account's own manga totals, counted from its own manga list: every
+    /// entry names its status and its chapters, so the counts, the chapters
+    /// read, the volumes and the mean are the account's own figures.
+    /// MyAnimeList publishes no manga statistics to `users/@me` — the field is
+    /// asked for and silently left out — so the list is where the reader's
+    /// manga figures come from, and a page that will not load cannot take
+    /// them away. The days read are the page's alone, so they stay unknown.
+    func myMangaStats() async throws -> ProfileStats? {
+        var entries: [Fields] = []
+        var offset = 0
+        while entries.count < 5_000 {
+            let fields = try await privateRequest("users/@me/mangalist", [
+                URLQueryItem(name: "limit", value: "1000"),
+                URLQueryItem(name: "offset", value: String(offset)),
+                URLQueryItem(name: "nsfw", value: "true"),
+                URLQueryItem(name: "fields", value: "list_status"),
+            ])
+            let page: [Fields] = fields?.read("data") ?? []
+            entries += page
+            guard let paging: Fields = fields?.read("paging"),
+                  paging.string("next") != nil, !page.isEmpty
+            else { break }
+            offset = entries.count
+        }
+        guard !entries.isEmpty else { return nil }
+        var counts: [String: Int] = [:]
+        var chapters = 0
+        var volumes = 0
+        var score = 0
+        var scored = 0
+        for entry in entries {
+            guard let status: Fields = entry.read("list_status") else { continue }
+            counts[status.string("status") ?? "reading", default: 0] += 1
+            chapters += status.read("num_chapters_read") ?? 0
+            volumes += status.read("num_volumes_read") ?? 0
+            let value: Int = status.read("score") ?? 0
+            if value > 0 {
+                score += value
+                scored += 1
+            }
+        }
+        let manga = ProfileMediaStats(
+            statusCounts: counts,
+            meanScore: scored > 0 ? Double(score) / Double(scored) : nil,
+            days: nil, progress: chapters, volumes: volumes)
+        return ProfileStats(animeCount: nil, mangaCount: entries.count, daysWatched: nil,
+                            chaptersRead: chapters, animeDetails: nil, mangaDetails: manga)
+    }
+
+    /// The recent activity each public list gave, so the feed's rows are read
+    /// once rather than once per screen that draws them.
+    private var activityCache: [String: (date: Date, updates: [FriendUpdate])] = [:]
+    /// The rows one page of a friend's activity carries: enough for the feed's
+    /// first page and the scroll's next, without reading a whole list.
+    private static let activityLimit = 20
+
+    /// A friend's recent activity, read from MyAnimeList's own API: a user's
+    /// public lists are readable with the account's token, and each is ordered
+    /// by the moment its row last changed, so the feed draws what the friend
+    /// has just done rather than a copy the public provider keeps.
+    func friendActivity(
+        _ friend: Friend, refresh: Bool
+    ) async throws -> (updates: [FriendUpdate], freshness: CatalogFreshness) {
+        var updates: [FriendUpdate] = []
+        var failure: Error?
+        for kind in Kind.allCases {
+            do {
+                updates += try await listActivity(friend, kind: kind, refresh: refresh)
+            } catch {
+                failure = error
+            }
+        }
+        guard !updates.isEmpty else {
+            throw failure ?? APIError(status: 0, message: "\(friend.name) has no public list activity.")
+        }
+        return (updates, CatalogFreshness())
+    }
+
+    /// One kind of a friend's recent activity, from their public list ordered
+    /// by the time each row last changed.
+    private func listActivity(
+        _ friend: Friend, kind: Kind, refresh: Bool
+    ) async throws -> [FriendUpdate] {
+        let path = "users/\(friend.name)/\(kind == .anime ? "animelist" : "mangalist")"
+        let key = "\(path)·\(Self.activityLimit)"
+        if !refresh, let entry = activityCache[key],
+            Date().timeIntervalSince(entry.date) < Self.userLifetime
+        {
+            return entry.updates
+        }
+        let fields = try await privateRequest(path, [
+            URLQueryItem(name: "sort", value: "list_updated_at"),
+            URLQueryItem(name: "limit", value: String(Self.activityLimit)),
+            URLQueryItem(name: "nsfw", value: "true"),
+            URLQueryItem(name: "fields", value: "list_status,num_episodes,num_chapters,main_picture,title"),
+        ])
+        let entries: [Fields] = fields?.read("data") ?? []
+        let rows = entries.compactMap { entry -> FriendUpdate? in
+            guard let node: Fields = entry.read("node"),
+                  let status: Fields = entry.read("list_status"),
+                  let id: Int = node.read("id"), let title: String = node.read("title")
+            else { return nil }
+            let picture: Fields? = node.read("main_picture")
+            let progress: Int = kind == .anime
+                ? status.read("num_episodes_watched") ?? 0
+                : status.read("num_chapters_read") ?? 0
+            let total: Int = kind == .anime
+                ? node.read("num_episodes") ?? 0
+                : node.read("num_chapters") ?? 0
+            let fields = ProfilePage.rowFields(
+                id: id, title: title,
+                image: picture?.string("large") ?? picture?.string("medium") ?? "",
+                date: status.string("updated_at") ?? "",
+                status: status.string("status") ?? "",
+                progress: progress, total: total, score: status.read("score") ?? 0)
+            guard let fields, let resolved = Title(fields, kind: kind) else { return nil }
+            return FriendUpdate(friend: friend, title: resolved, fields: fields)
+        }
+        activityCache[key] = (.now, rows)
+        return rows
     }
 
     /// The browser the Profile page is asked as, because MyAnimeList serves the
@@ -884,13 +1041,19 @@ final class API: APIClient {
     /// score and the count of every status.
     private enum ProfilePage {
         static func statistics(in html: String) -> ProfileStats? {
-            guard let start = html.range(of: "<div class=\"stats anime\">", options: .caseInsensitive) else {
-                return nil
-            }
+            // Each kind's totals sit in a block the page anchors with an id, so
+            // the blocks are split there: the class they used to carry is gone,
+            // and reading on without a split draws the anime totals from the
+            // manga block's figures.
+            guard let start = firstRange(
+                [#"<div id="anime-stats""#, #"<div class="stats anime">"#], in: html)
+            else { return nil }
             let rest = String(html[start.lowerBound...])
             let anime: String
             let manga: String?
-            if let split = rest.range(of: "<div class=\"stats manga\">", options: .caseInsensitive) {
+            if let split = firstRange(
+                [#"<div id="manga-stats""#, #"<div class="stats manga">"#], in: rest)
+            {
                 anime = String(rest[..<split.lowerBound])
                 manga = String(rest[split.lowerBound...])
             } else {
@@ -925,11 +1088,36 @@ final class API: APIClient {
         /// the name the link names, so the list comes from the page rather than
         /// from a copy the provider kept.
         static func friends(in html: String) -> [Friend] {
+            // The friends page draws its list from the JSON it carries in the
+            // `vm-friendlist` block, so the names and the pictures are read
+            // from that payload: the friend anchors the page used to draw are
+            // no longer in the page at all.
+            if let named = friendlistFriends(in: html) { return named }
             let pattern =
                 #"class="icon-friend[^"]*"[^>]*?(?:data-bg|src)="([^"]+)"[^>]*>([^<]+)</a>"#
             return all(pattern, in: html).compactMap { pair in
                 guard pair.count == 2 else { return nil }
                 return Friend(name: pair[1], avatar: URL(string: pair[0]))
+            }
+        }
+
+        /// The friends the `vm-friendlist` block carries, which is the list the
+        /// page draws: every item names the user, the address of their profile
+        /// and the picture beside it.
+        private static func friendlistFriends(in html: String) -> [Friend]? {
+            guard let marker = html.range(of: #"id="vm-friendlist""#),
+                  let open = html.range(
+                    of: #"data-initial-data=""#, range: marker.upperBound..<html.endIndex),
+                  let close = html.range(of: #"""#, range: open.upperBound..<html.endIndex),
+                  let data = unescaped(String(html[open.upperBound..<close.lowerBound]))
+                      .data(using: .utf8),
+                  let page = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let items = page["items"] as? [[String: Any]]
+            else { return nil }
+            return items.compactMap { item in
+                guard let name = item["name"] as? String else { return nil }
+                let picture = (item["pic_url"] as? String).flatMap(URL.init(string:))
+                return Friend(name: name, avatar: picture)
             }
         }
 
@@ -941,12 +1129,7 @@ final class API: APIClient {
             guard let open = html.range(of: "data-items=\""),
                   let close = html.range(of: "\"", range: open.upperBound..<html.endIndex)
             else { return [] }
-            var json = String(html[open.upperBound..<close.lowerBound])
-            for (entity, mark) in [
-                ("&quot;", "\""), ("&#039;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"),
-            ] {
-                json = json.replacingOccurrences(of: entity, with: mark)
-            }
+            let json = unescaped(String(html[open.upperBound..<close.lowerBound]))
             guard let data = json.data(using: .utf8),
                   let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
             else { return [] }
@@ -1033,8 +1216,8 @@ final class API: APIClient {
         /// One update row as the page names it, read through the decoder every
         /// other title page already uses, so the feed is built from the same
         /// value it draws from a provider's payload.
-        private static func rowFields(id: Int, title: String, image: String, date: String,
-                                      status: String, progress: Int, total: Int, score: Int) -> Fields? {
+        static func rowFields(id: Int, title: String, image: String, date: String,
+                              status: String, progress: Int, total: Int, score: Int) -> Fields? {
             let parts = [
                 #""id": \#(id)"#,
                 #""title": "\#(escaped(title))""#,
@@ -1141,8 +1324,13 @@ final class API: APIClient {
         /// The count beside each status of a kind, keyed by the class the page
         /// draws it with, which is the status the app files it under.
         private static func statuses(in block: String, kind: Kind) -> [String: Int] {
+            // The names are the kind's own: a manga's first status is reading,
+            // which a pattern written for watching never matches, so the panel
+            // read four of the five rows and counted a hundred of its 122
+            // titles.
+            let names = kind.statuses.joined(separator: "|")
             let pattern =
-                #"class="[^"]*circle \#(kind.rawValue) (watching|completed|on_hold|dropped|plan_to_\w+)"#
+                #"class="[^"]*circle \#(kind.rawValue) (\#(names))"#
                 + #"[^>]*>[^<]*</a>\s*<span[^>]*>([\d,]+)</span>"#
             var counts: [String: Int] = [:]
             for pair in all(pattern, in: block) where pair.count == 2 {
@@ -1150,6 +1338,24 @@ final class API: APIClient {
                 counts[pair[0]] = count
             }
             return counts
+        }
+
+        /// The first of the markers a page may name a block with, since the same
+        /// block has been drawn under more than one shape.
+        private static func firstRange(_ markers: [String], in text: String) -> Range<String.Index>? {
+            markers.compactMap { text.range(of: $0) }.min { $0.lowerBound < $1.lowerBound }
+        }
+
+        /// The JSON an attribute carries, with the entities an HTML attribute
+        /// cannot hold written back as the characters the JSON expects.
+        private static func unescaped(_ text: String) -> String {
+            var json = text
+            for (entity, mark) in [
+                ("&quot;", "\""), ("&#039;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"),
+            ] {
+                json = json.replacingOccurrences(of: entity, with: mark)
+            }
+            return json
         }
 
         private static func number(_ pattern: String, in block: String) -> Int? {
@@ -1972,5 +2178,151 @@ final class AiringScheduleCache {
         AiringScheduleSnapshot(
             schedules: live, askedAt: askedAt.filter { live[$0.key] != nil }
         ).write()
+    }
+}
+
+
+/// A MyAnimeList page, loaded by the engine the site is written for. A plain
+/// request from the app is answered with an acceptance page that carries none
+/// of the profile, while the page itself is served to a browser, so the page is
+/// loaded here: the web view brings a browser's own network stack, its cookies
+/// and its JavaScript, which is what the site asks for before it draws a
+/// profile's totals, favorites and friends.
+@MainActor
+final class PageBrowser: NSObject, WKNavigationDelegate {
+    static let shared = PageBrowser()
+
+    /// The pages already loaded, kept for the minute the other public reads
+    /// are, so one profile's rails cost one load rather than one each.
+    private var pages: [URL: (html: String, savedAt: Date)] = [:]
+    private var view: WKWebView?
+    private var navigation: CheckedContinuation<Void, Error>?
+    private var busy = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private static let lifetime: TimeInterval = 60
+    private static let limit = 40
+
+    /// The page's HTML, or the reason the engine could not load it. `markers`
+    /// name what the page carries for the read that asks for it, so a page with
+    /// none of them — the acceptance page MyAnimeList answers a client it has
+    /// not seen yet — is loaded once more rather than read as the profile.
+    func html(for url: URL, expecting markers: [String]) async throws -> String {
+        if let page = fresh(url, expecting: markers) { return page }
+        // One page at a time: the view carries one load, so a second request
+        // waits for the first rather than replacing the page under it.
+        await acquire()
+        defer { release() }
+        if let page = fresh(url, expecting: markers) { return page }
+        var html = try await load(url)
+        var carried = markers.contains { html.contains($0) }
+        if !carried, !markers.isEmpty {
+            html = try await load(url)
+            carried = markers.contains { html.contains($0) }
+        }
+        // A page that carried none of the markers is not kept: the next read
+        // asks for the page again rather than being handed the same answer.
+        if carried {
+            if pages.count >= Self.limit { pages.removeAll(keepingCapacity: true) }
+            pages[url] = (html, .now)
+        }
+        return html
+    }
+
+    private func fresh(_ url: URL, expecting markers: [String]) -> String? {
+        guard let page = pages[url], Date().timeIntervalSince(page.savedAt) < Self.lifetime,
+              markers.isEmpty || markers.contains(where: { page.html.contains($0) })
+        else { return nil }
+        return page.html
+    }
+
+    private func load(_ url: URL) async throws -> String {
+        let webView = view ?? makeView()
+        // A page that never finishes is not a page with nothing in it, so the
+        // wait ends and the read behind this one answers instead. The wait is
+        // cancelled once the page arrives, so it never ends the next one.
+        let timeout = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            finish(PageError.timeout)
+        }
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                navigation = continuation
+                webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                        timeoutInterval: 25))
+            }
+        } catch {
+            timeout.cancel()
+            throw error
+        }
+        timeout.cancel()
+        let result = try? await webView.evaluateJavaScript("document.documentElement.outerHTML")
+        guard let html = result as? String, !html.isEmpty else { throw PageError.empty }
+        return html
+    }
+
+    private func makeView() -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = self
+        // The page is read from the document rather than from a drawing of it,
+        // so the view is never put on screen and never takes a tap.
+        view = webView
+        return webView
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        finish(nil)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        finish(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        finish(error)
+    }
+
+    /// Ends the wait for the page in flight, if there is one: a page that
+    /// finished after its wait had ended resumes nothing.
+    private func finish(_ error: Error?) {
+        guard let pending = navigation else { return }
+        navigation = nil
+        if let error {
+            pending.resume(throwing: error)
+        } else {
+            pending.resume()
+        }
+    }
+
+    /// The lock that keeps one page loading at a time.
+    private func acquire() async {
+        if !busy {
+            busy = true
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    private func release() {
+        if waiting.isEmpty {
+            busy = false
+        } else {
+            waiting.removeFirst().resume()
+        }
+    }
+}
+
+enum PageError: LocalizedError {
+    case timeout
+    case empty
+
+    var errorDescription: String? {
+        switch self {
+        case .timeout: "MyAnimeList did not finish loading the page."
+        case .empty: "MyAnimeList served a page with nothing in it."
+        }
     }
 }
