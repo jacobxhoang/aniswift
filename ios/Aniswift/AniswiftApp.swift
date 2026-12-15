@@ -1559,13 +1559,18 @@ struct AccountScreen: View {
         loadingProfile = true
         defer { if store.account?.id == user.id { loadingProfile = false } }
         // The friends rail reads the same list the feed uses, so it is asked for
-        // only while that rail shows.
-        if preferences.shows(ProfileSection.friends), store.friends.isEmpty {
-            try? await store.fetchFriends(user)
-        }
+        // only while that rail shows — beside the profile rather than before it,
+        // so the page's numbers do not wait for the shelf.
+        async let friends: Void = loadFriendsRail(user)
         let loaded = await store.loadProfile(user.name, refresh: refresh)
+        _ = await friends
         guard !Task.isCancelled, store.account?.id == user.id else { return }
         profileUnavailable = !loaded
+    }
+
+    private func loadFriendsRail(_ user: Account) async {
+        guard preferences.shows(ProfileSection.friends), store.friends.isEmpty else { return }
+        try? await store.fetchFriends(user)
     }
 }
 

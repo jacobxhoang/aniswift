@@ -162,22 +162,27 @@ final class Store {
                                 needsStats: Bool, needsFavorites: Bool) async -> ProfileFetchOutcome {
         async let statsResult = loadProfileStatsIfNeeded(name, refresh: refresh, needed: needsStats)
         async let favoritesResult = loadProfileFavoritesIfNeeded(name, refresh: refresh, needed: needsFavorites)
-        let (stats, favorites) = await (statsResult, favoritesResult)
 
-        var updated = profile(for: name)
         var stale = false
         var failure: String?
         var providerFetchedAt: Date?
-        var wrote = false
         var statsFailed = false
         var favoritesFailed = false
 
-        switch stats {
+        // The totals are drawn the moment they land: the favorites page is the
+        // slow one to reach, and a profile that holds its numbers back until
+        // every shelf is in sits on a spinner for the slower read.
+        switch await statsResult {
         case .success(.some(let fetch)):
+            var updated = profile(for: name)
             updated.stats = CachedProfileValue(value: fetch.stats, savedAt: .now)
+            profiles[name.lowercased()] = updated
+            ProfileCache.write(profiles)
+            // The statistics widget draws the totals, so it is rewritten when a
+            // profile reads them rather than waiting for the next list edit.
+            writeWidgetSnapshot()
             stale = stale || fetch.freshness.isStale
             providerFetchedAt = fetch.freshness.fetchedAt ?? providerFetchedAt
-            wrote = true
         case .success(.none):
             break
         case .failure(let error):
@@ -189,15 +194,17 @@ final class Store {
             failure = failureMessage(error)
         }
 
-        switch favorites {
+        switch await favoritesResult {
         case .success(.some(let fetch)):
+            var updated = profile(for: name)
             updated.favorites = CachedProfileValue(value: fetch.favorites, savedAt: .now)
             updated.favoriteCharacters = CachedProfileValue(value: fetch.characters, savedAt: .now)
             updated.favoritePeople = CachedProfileValue(value: fetch.people, savedAt: .now)
+            profiles[name.lowercased()] = updated
+            ProfileCache.write(profiles)
             stale = stale || fetch.freshness.isStale
             providerFetchedAt = fetch.freshness.fetchedAt ?? providerFetchedAt
             favoritesFailedAt[name.lowercased()] = nil
-            wrote = true
         case .success(.none):
             break
         case .failure(let error):
@@ -208,14 +215,7 @@ final class Store {
 
         // The page is only unavailable when neither part could be drawn.
         let loaded = !(statsFailed && favoritesFailed)
-
-        if wrote {
-            profiles[name.lowercased()] = updated
-            ProfileCache.write(profiles)
-            // The statistics widget draws the totals, so it is rewritten when a
-            // profile reads them rather than waiting for the next list edit.
-            writeWidgetSnapshot()
-        }
+        let updated = profile(for: name)
         let savedAt = [updated.stats?.savedAt, updated.favorites?.savedAt].compactMap { $0 }.min()
         return ProfileFetchOutcome(loaded: loaded, stale: stale,
                                    savedAt: providerFetchedAt ?? savedAt, failure: failure)

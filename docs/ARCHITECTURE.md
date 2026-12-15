@@ -143,7 +143,7 @@ State ownership:
 | MyAnimeList v2 | `https://api.myanimelist.net/v2` (OAuth: `https://myanimelist.net/v1/oauth2`) | Sign-in, identity, private lists, list edits, the account's own statistics (`anime_statistics`), and friends' public lists for the feed |
 | Tenrai | `https://api.tenrai.org/v1` | Preferred catalog: search, seasons, rankings, details, relations, cast, reviews, themes, genres, stacks |
 | Jikan Edge | `https://jikan.lucashdo.com/v1` | Catalog fallback, and the public page reads behind MyAnimeList's own |
-| Jikan v4 mirror | `https://jikan.aarecords.tech/v4` (no key; 3 req/s, 60/min per IP) | Public user data read as data (snake_case v4) before any page: `users/{name}/friends`, `…/animelist`, `…/mangalist` (the whole list in one answer), `…/statistics` where the mirror holds the profile, and `…/favorites`. A profile whose statistics route answers 404 has its counts, mean score and episodes or chapters counted from the two lists |
+| Jikan v4 mirror | `https://jikan.aarecords.tech/v4` (no key; 3 req/s, 60/min per IP) | Public user data read as data (snake_case v4) before any page: `users/{name}/friends`, `…/animelist`, `…/mangalist` (the whole list in one answer), `…/statistics` where the mirror holds the profile, and `…/favorites`. A profile whose statistics route answers 404 has its counts, mean score, episodes or chapters and days watched counted from the two lists — days as episodes watched times the title's runtime, the runtimes read from Tenrai's `anime?ids=` filter fifty ids at a time and kept for the session (`API.knownRuntimes`) |
 | AniList | `https://graphql.anilist.co` (OAuth: `https://anilist.co/api/v2/oauth/authorize`) | Settings → AniList: sign-in and a **read-only** view of the account's lists, plus the next-episode schedule it publishes, which needs no session |
 | MyAnimeList profile pages | `https://myanimelist.net/profile/{name}/`, `…/friends`, `…/favorites`, loaded by a hidden `WKWebView` | The fallback behind the Jikan v4 mirror and the provider: statistics (for the days only the page carries) and favorites |
 
@@ -320,6 +320,9 @@ Concurrency patterns:
 - The saved snapshots are read off the main actor at launch: `Store.restore` and `connected` read
   `ListCache`, `FriendFeedCache` and `ProfileCache` in detached tasks, so the first screen does not wait for
   their JSON to decode, and the mirror's list documents are parsed the same way (`API.decodeMirrorList`).
+- A profile's totals are published the moment they land (`Store.profileOutcome` awaits the statistics before the
+  favorites and writes the snapshot at each step), and `AccountScreen` asks for the friends rail beside the
+  profile instead of before it, so a profile draws its numbers while the slower reads are still in flight.
 - Discover loads 10 shelves in batches of 3 task groups; the friend feed walks twelve friends at a time with six
   concurrent `publicUpdates` calls, in up to four groups per page, and then fills from four list pages at a time
   (twice) while the page is still thin, until it holds 30 rows or has walked every page it can reach — one

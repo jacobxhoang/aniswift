@@ -1033,7 +1033,12 @@ final class API: APIClient {
         async let animeRows = mirrorList(for: name, kind: .anime)
         async let mangaRows = providerList(for: name, kind: .manga)
         let anime = try? await animeRows
+        // The days watched are the watched episodes times each title's runtime,
+        // and the runtimes are asked for while the manga list is still on its
+        // way, so the slower read is all the page waits for.
+        async let days = watchedDays(for: anime ?? [])
         let manga = try? await mangaRows
+        let daysWatched = await days
         let animeTotals = anime.flatMap { $0.isEmpty ? nil : Self.totals($0, kind: .anime) }
         let mangaTotals = manga.flatMap { $0.isEmpty ? nil : Self.totals($0, kind: .manga) }
         guard animeTotals != nil || mangaTotals != nil else {
@@ -1042,16 +1047,104 @@ final class API: APIClient {
         return ProfileStats(
             animeCount: animeTotals?.count,
             mangaCount: mangaTotals?.count,
-            daysWatched: nil,
+            daysWatched: daysWatched,
             chaptersRead: mangaTotals?.progress,
             animeDetails: animeTotals.map {
                 ProfileMediaStats(statusCounts: $0.statuses, meanScore: $0.meanScore,
-                                  days: nil, progress: $0.progress, volumes: nil)
+                                  days: daysWatched, progress: $0.progress, volumes: nil)
             },
             mangaDetails: mangaTotals.map {
                 ProfileMediaStats(statusCounts: $0.statuses, meanScore: $0.meanScore,
                                   days: nil, progress: $0.progress, volumes: nil)
             })
+    }
+
+    /// The runtimes already looked up this session, in minutes per episode,
+    /// with a zero for a title the catalogue names no runtime for — 0 is a
+    /// title whose length is known to be unknown, so it is not asked for again.
+    private static var knownRuntimes: [Int: Double] = [:]
+
+    /// The days a profile has watched, added up the way MyAnimeList adds them
+    /// up: every episode watched times the runtime of the title it belongs to,
+    /// over the 1,440 minutes of a day, rounded to a tenth. A list row carries
+    /// no runtime, so the runtimes come from the catalogue through the same
+    /// fifty-id filter the English titles are read with; a title whose runtime
+    /// is unknown counts nothing.
+    private func watchedDays(for rows: [FriendUpdate]) async -> Double? {
+        let watched = rows.filter { ($0.progress ?? 0) > 0 }
+        guard !watched.isEmpty else { return 0 }
+        let ids = Set(watched.map(\.title.malID)).sorted()
+        let missing = ids.filter { Self.knownRuntimes[$0] == nil }
+        if !missing.isEmpty {
+            let found = await loadRuntimes(missing)
+            Self.knownRuntimes.merge(found) { _, new in new }
+        }
+        var minutes = 0.0
+        for row in watched {
+            guard let length = Self.knownRuntimes[row.title.malID], length > 0,
+                  let seen = row.progress else { continue }
+            minutes += Double(seen) * length
+        }
+        guard minutes > 0 else { return nil }
+        return ((minutes / 1440) * 10).rounded() / 10
+    }
+
+    /// The runtimes of the given anime ids, read from the catalogue fifty at a
+    /// time, three chunks in flight — the chunks the names are resolved in.
+    /// Every id asked for is answered, with a zero for a title the catalogue
+    /// gave no runtime.
+    private func loadRuntimes(_ ids: [Int]) async -> [Int: Double] {
+        var chunks: [[Int]] = []
+        var start = 0
+        while start < ids.count {
+            let end = min(start + 50, ids.count)
+            chunks.append(Array(ids[start..<end]))
+            start = end
+        }
+        var runtimes: [Int: Double] = [:]
+        while !chunks.isEmpty {
+            if Task.isCancelled { return runtimes }
+            let batch = Array(chunks.prefix(Self.nameChunks))
+            chunks.removeFirst(batch.count)
+            await withTaskGroup(of: [Int: Double].self) { group in
+                for chunk in batch {
+                    group.addTask {
+                        let query = [
+                            URLQueryItem(name: "ids", value: chunk.map(String.init).joined(separator: ",")),
+                            URLQueryItem(name: "limit", value: String(chunk.count)),
+                        ]
+                        let response = try? await self.catalog("anime", query, refresh: false)
+                        let entries: [Fields] = response?.read("data") ?? []
+                        var found: [Int: Double] = [:]
+                        for entry in entries {
+                            guard let id: Int = entry.read("mal_id", "malId", "id") else { continue }
+                            found[id] = Self.runtimeMinutes(entry.string("duration")) ?? 0
+                        }
+                        for id in chunk where found[id] == nil { found[id] = 0 }
+                        return found
+                    }
+                }
+                for await found in group {
+                    runtimes.merge(found) { _, new in new }
+                }
+            }
+        }
+        return runtimes
+    }
+
+    /// The minutes one episode of a title runs, as MyAnimeList writes its
+    /// runtime — "24 min per ep", "1 hr. 45 min.", "Unknown" — or nil where the
+    /// string names no length.
+    nonisolated static func runtimeMinutes(_ duration: String?) -> Double? {
+        guard let duration else { return nil }
+        var total = 0.0
+        let tokens = duration.lowercased().split(whereSeparator: { $0 == " " || $0 == "." })
+        for (index, token) in tokens.enumerated() where index > 0 {
+            guard let value = Double(tokens[index - 1]) else { continue }
+            if token.hasPrefix("hr") || token == "h" { total += value * 60 }
+            if token.hasPrefix("min") || token == "m" { total += value }
+        }
+        return total > 0 ? total : nil
     }
 
     private struct ListTotals {
