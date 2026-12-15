@@ -189,12 +189,6 @@ protocol APIClient: AnyObject {
     /// serves: both kinds of title and the characters and people beside them,
     /// so a profile costs one request rather than one per rail.
     func profileFavorites(for name: String) async throws -> ProfileFavoritesPage
-    /// A profile's own anime or manga list, read from the list page
-    /// MyAnimeList serves, which carries every row as JSON in `data-items`.
-    func profileList(for name: String, kind: Kind) async throws -> [FriendUpdate]
-    /// A profile's recent list updates, read from the history page MyAnimeList
-    /// serves: what the friends feed draws, one friend at a time.
-    func profileUpdates(for name: String) async throws -> [FriendUpdate]
     func clearCatalogCache()
 
     func interestStacks(for title: Title, page: Int, refresh: Bool) async throws -> Page<InterestStack>
@@ -890,8 +884,9 @@ final class API: APIClient {
     /// A profile's statistics as the Jikan v4 mirror publishes them: both kinds
     /// with their days, mean scores and status counts, in the shape the page
     /// carries and the provider's copy did.
-    private func mirrorStatistics(for name: String) async throws -> ProfileStats {
-        let fields = try await mirrorRequest(try mirrorPath(name, "/statistics"))
+    private func mirrorStatistics(for name: String, refresh: Bool = false) async throws -> ProfileStats {
+        let fields = try await mirrorRequest(
+            try mirrorPath(name, "/statistics"), refresh: refresh)
         guard let data: Fields = fields.read("data"), let stats = ProfileStats(data) else {
             throw APIError(status: 0, message: "\(name)'s statistics were not on the mirror.")
         }
@@ -1026,7 +1021,10 @@ final class API: APIClient {
     /// The totals a profile's own lists add up to, for a profile the mirror
     /// answers a list for but not a statistics block: every status counted, the
     /// mean of the scores given and the episodes or chapters read. Each kind
-    /// reads from the route that serves it; days stay the page's to give.
+    /// reads from the route that serves it. The days are the statistics
+    /// route's alone — a list names none — so the mirror is asked for them
+    /// again, past the refusal it just gave, and the anime days watched fall
+    /// back to the runtimes counted from the catalogue when it refuses again.
     private func countedStatistics(for name: String) async throws -> ProfileStats {
         // Both lists are asked for together: the totals are a sum over the two,
         // and a profile with long lists should wait for the slower one alone.
@@ -1038,7 +1036,12 @@ final class API: APIClient {
         // way, so the slower read is all the page waits for.
         async let days = watchedDays(for: anime ?? [])
         let manga = try? await mangaRows
-        let daysWatched = await days
+        // The days read are the statistics route's to name: the mirror is asked
+        // once more, past the refusal just remembered, and the day stays
+        // unknown only when it refuses again.
+        let mirrored = try? await mirrorStatistics(for: name, refresh: true)
+        let countedDays = await days
+        let daysWatched = mirrored?.animeDetails?.days ?? countedDays
         let animeTotals = anime.flatMap { $0.isEmpty ? nil : Self.totals($0, kind: .anime) }
         let mangaTotals = manga.flatMap { $0.isEmpty ? nil : Self.totals($0, kind: .manga) }
         guard animeTotals != nil || mangaTotals != nil else {
@@ -1055,7 +1058,8 @@ final class API: APIClient {
             },
             mangaDetails: mangaTotals.map {
                 ProfileMediaStats(statusCounts: $0.statuses, meanScore: $0.meanScore,
-                                  days: nil, progress: $0.progress, volumes: nil)
+                                  days: mirrored?.mangaDetails?.days, progress: $0.progress,
+                                  volumes: mirrored?.mangaDetails?.volumes)
             })
     }
 
@@ -1189,58 +1193,6 @@ final class API: APIClient {
         return try await page(url, name: name, expecting: ["boxlist-container"])
     }
 
-    /// A profile's own anime or manga list. The Jikan v4 mirror names the whole
-    /// list in one request, the provider's list pages answer the kind the mirror
-    /// refuses, and the page MyAnimeList serves stands behind both with every
-    /// row as JSON in its `data-items` attribute.
-    func profileList(for name: String, kind: Kind) async throws -> [FriendUpdate] {
-        if let mirrored = try? await mirrorList(for: name, kind: kind) { return mirrored }
-        if let listed = try? await providerList(for: name, kind: kind) { return listed }
-        guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(
-                string: "https://myanimelist.net/\(kind == .anime ? "animelist" : "mangalist")/\(user)")
-        else { throw APIError(status: 0, message: "That profile name cannot be read.") }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
-        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("text/html", forHTTPHeaderField: "Accept")
-        let (data, page) = try await URLSession.shared.data(for: request)
-        guard let http = page as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let html = String(data: data, encoding: .utf8)
-        else {
-            throw APIError(status: (page as? HTTPURLResponse)?.statusCode ?? 0,
-                           message: "\(name)'s \(kind.rawValue) list could not be read from MyAnimeList.")
-        }
-        let rows = ProfilePage.list(in: html, kind: kind, friend: name)
-        guard !rows.isEmpty else {
-            throw APIError(status: 0, message: "\(name)'s \(kind.rawValue) list is empty on the page.")
-        }
-        return rows
-    }
-
-    /// A profile's recent list updates, scraped from the history page
-    /// MyAnimeList serves: each row names the title, its picture, the date, the
-    /// status, the progress and the score, so the feed draws what the page draws.
-    func profileUpdates(for name: String) async throws -> [FriendUpdate] {
-        guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(string: "https://myanimelist.net/profile/\(user)/history")
-        else { throw APIError(status: 0, message: "That profile name cannot be read.") }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
-        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("text/html", forHTTPHeaderField: "Accept")
-        let (data, page) = try await URLSession.shared.data(for: request)
-        guard let http = page as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let html = String(data: data, encoding: .utf8)
-        else {
-            throw APIError(status: (page as? HTTPURLResponse)?.statusCode ?? 0,
-                           message: "\(name)'s history could not be read from MyAnimeList.")
-        }
-        let updates = ProfilePage.updates(in: html, name: name)
-        guard !updates.isEmpty else {
-            throw APIError(status: 0, message: "\(name) has no recent updates on the page.")
-        }
-        return updates
-    }
-
     /// A profile's favorites. The Jikan v4 mirror answers them first; a mirror
     /// that does not serve the route leaves the favorites page, which carries
     /// all four rails in one request. A page that carries none of them did not
@@ -1305,10 +1257,11 @@ final class API: APIClient {
     }
 
     /// A profile's statistics. The Jikan v4 mirror is the read that answers —
-    /// its statistics route when it holds the profile, and otherwise the totals
-    /// its list routes add up to — so a profile's counts, mean score and
-    /// episodes or chapters arrive without a page. The page stays behind both
-    /// for the figures only it carries, the days watched and read.
+    /// its statistics route when it holds the profile, the totals its list
+    /// routes add up to when it does not, and its statistics asked again for
+    /// the days those lists never name — so a profile's counts, mean score,
+    /// episodes or chapters and days arrive without a page. The page stays
+    /// behind both for the favorites it carries.
     func profileStatistics(for name: String) async throws -> ProfileStats {
         if let mirrored = try? await mirrorStatistics(for: name) { return mirrored }
         if let counted = try? await countedStatistics(for: name) { return counted }
@@ -1590,98 +1543,6 @@ final class API: APIClient {
                 guard let name = item["name"] as? String else { return nil }
                 let picture = (item["pic_url"] as? String).flatMap(URL.init(string:))
                 return Friend(name: name, avatar: picture)
-            }
-        }
-
-        /// The rows of a profile's own list, read from the `data-items`
-        /// attribute the list page carries: every entry names its status, score,
-        /// progress, the date it last changed and the title it holds, so the
-        /// whole list arrives in one request rather than a page at a time.
-        static func list(in html: String, kind: Kind, friend name: String) -> [FriendUpdate] {
-            guard let open = html.range(of: "data-items=\""),
-                  let close = html.range(of: "\"", range: open.upperBound..<html.endIndex)
-            else { return [] }
-            let json = unescaped(String(html[open.upperBound..<close.lowerBound]))
-            guard let data = json.data(using: .utf8),
-                  let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
-            else { return [] }
-            let friend = Friend(name: name, avatar: nil)
-            return entries.compactMap { entry in
-                guard let id = entry[kind == .anime ? "anime_id" : "manga_id"] as? Int,
-                      let title = entry["\(kind.rawValue)_title"] as? String
-                else { return nil }
-                let code = entry["status"] as? Int ?? 1
-                let status: String
-                if code == 2 {
-                    status = "completed"
-                } else if code == 3 {
-                    status = "on_hold"
-                } else if code == 4 {
-                    status = "dropped"
-                } else if code == 6 {
-                    status = kind == .anime ? "plan_to_watch" : "plan_to_read"
-                } else {
-                    status = kind == .anime ? "watching" : "reading"
-                }
-                let progress = entry["num_watched_episodes"] as? Int
-                    ?? entry["num_chapters_read"] as? Int ?? 0
-                let total = entry[kind == .anime ? "anime_num_episodes" : "manga_num_chapters"] as? Int ?? 0
-                let date = (entry["updated_at"] as? TimeInterval)
-                    .map { Date(timeIntervalSince1970: $0).ISO8601Format() } ?? ""
-                let fields = rowFields(
-                    id: id, title: title, image: "", date: date,
-                    status: status, progress: progress, total: total,
-                    score: entry["score"] as? Int ?? 0)
-                guard let fields, let resolved = Title(fields, kind: kind) else { return nil }
-                return FriendUpdate(friend: friend, title: resolved, fields: fields)
-            }
-        }
-
-        /// The recent updates a profile page draws for each kind, so a friend's
-        /// activity is read from their own page rather than from a copy. Each row
-        /// names the title, its picture, the date, the status, the progress and
-        /// the score, in the shape the feed's rows already draw.
-        static func updates(in html: String, name: String) -> [FriendUpdate] {
-            let friend = Friend(name: name, avatar: nil)
-            var updates: [FriendUpdate] = []
-            for kind in Kind.allCases {
-                guard let start = html.range(of: "<div class=\"updates \(kind.rawValue)",
-                                            options: .caseInsensitive)
-                else { continue }
-                let rest = String(html[start.lowerBound...])
-                let block =
-                    rest.range(of: "<div class=\"updates ", options: .caseInsensitive)
-                    .map { String(rest[..<$0.lowerBound]) } ?? rest
-                for row in block.components(separatedBy: "<div class=\"statistics-updates").dropFirst() {
-                    guard let id = first(#"/\#(kind.rawValue)/(\d+)/"#, in: row).flatMap(Int.init),
-                          let image = first(#"data-src="([^"]+)""#, in: row),
-                          let title = first(#"alt="([^"]*)""#, in: row),
-                          let date = first(#"<span class="fl-r fn-grey2">([^<]+)</span>"#, in: row)
-                    else { continue }
-                    let line = first(#"<div class="fn-grey2">(.*?)</div>"#, in: row) ?? ""
-                    let words = first(#"\s*([A-Za-z][A-Za-z -]*?)\s*(?:<span|·|$)"#, in: line) ?? ""
-                    let fields = rowFields(
-                        id: id, title: title, image: image, date: date,
-                        status: statusKey(words),
-                        progress: first(#"<span class="text[^"]*">(\d+)</span>"#, in: line).flatMap(Int.init) ?? 0,
-                        total: first(#"/(\d+)</span>"#, in: line).flatMap(Int.init) ?? 0,
-                        score: first(#"score-(\d+)"#, in: line).flatMap(Int.init) ?? 0)
-                    guard let fields, let resolved = Title(fields, kind: kind) else { continue }
-                    updates.append(FriendUpdate(friend: friend, title: resolved, fields: fields))
-                }
-            }
-            return updates
-        }
-
-        /// The status a row names in words, as the key the list and the feed
-        /// file the same entry under.
-        private static func statusKey(_ words: String) -> String {
-            let spoken = words.trimmingCharacters(in: .whitespaces).lowercased()
-            if spoken.hasPrefix("plan to") { return spoken.replacingOccurrences(of: " ", with: "_") }
-            switch spoken {
-            case "on-hold", "on hold": return "on_hold"
-            case "watching", "reading", "completed", "dropped": return spoken
-            default: return "watching"
             }
         }
 

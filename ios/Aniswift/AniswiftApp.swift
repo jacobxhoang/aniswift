@@ -1567,14 +1567,12 @@ struct FriendProfileScreen: View {
     private var friendTileWidth: CGFloat { friendAvatarSize + 28 }
 
     @State private var loading = true
-    @State private var unavailable = false
     @State private var updates: [FriendUpdate]?
     @State private var updatesUnavailable = false
     @State private var updatesAreSaved = false
     @State private var loadingUpdates = false
     @State private var friendFriends: [Friend]?
     @State private var loadingFriends = false
-    @State private var friendsUnavailable = false
 
     var body: some View {
         ScrollView {
@@ -1675,14 +1673,12 @@ struct FriendProfileScreen: View {
         guard !loadingFriends, refresh || friendFriends == nil else { return }
         loadingFriends = true
         defer { loadingFriends = false }
-        do {
-            let people = try await store.friends(of: friend)
-            guard !Task.isCancelled else { return }
+        // A failure keeps the people already drawn, so one answer that did not
+        // land does not empty the rail.
+        if let people = try? await store.friends(of: friend, refresh: refresh),
+           !Task.isCancelled
+        {
             friendFriends = people
-            friendsUnavailable = false
-        } catch {
-            guard !Task.isCancelled else { return }
-            friendsUnavailable = friendFriends == nil
         }
     }
 
@@ -1767,8 +1763,9 @@ struct FriendProfileScreen: View {
     private func load(refresh: Bool = false) async {
         loading = true
         defer { loading = false }
-        let loaded = await store.loadProfile(friend.name, refresh: refresh)
-        if !Task.isCancelled { unavailable = !loaded }
+        // The page draws what the profile carries, so the outcome is only what
+        // the page is told to wait for; there is no panel left to raise.
+        _ = await store.loadProfile(friend.name, refresh: refresh)
     }
 }
 
@@ -2667,24 +2664,5 @@ extension View {
                 }
             }
             .onSubmit(of: .search) { SearchRecents.remember(text.wrappedValue) }
-    }
-}
-
-
-
-/// A thin bar across the top edge of a page while it is being read again. A
-/// list reads every page without holding the pull gesture, so once the gesture
-/// ends nothing on the screen says a refresh is still running; this says it
-/// until the last page lands. The system's own indeterminate bar, so it moves
-/// the way a progress bar moves everywhere else on the platform.
-struct LedgerLoadBar: View {
-    var label = "Refreshing"
-
-    var body: some View {
-        ProgressView()
-            .progressViewStyle(.linear)
-            .tint(Palette.border)
-            .frame(height: 2)
-            .accessibilityLabel(label)
     }
 }

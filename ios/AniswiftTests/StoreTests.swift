@@ -73,16 +73,6 @@ private final class StubAPI: APIClient {
         return ProfileFavoritesPage()
     }
 
-    func profileUpdates(for name: String) async throws -> [FriendUpdate] {
-        if let failure { throw failure }
-        return []
-    }
-
-    func profileList(for name: String, kind: Kind) async throws -> [FriendUpdate] {
-        if let failure { throw failure }
-        return []
-    }
-
     func signIn(clientID: String) async throws -> Account { account }
 
     func signOut() throws { hasSession = false }

@@ -690,7 +690,10 @@ final class Store {
                 guard accountGeneration == generation, !Task.isCancelled, !(error is CancellationError) else { return }
                 // The pages read before the failure are published and the page
                 // that failed stays offered: one bad answer does not throw away
-                // the rows already read or the retry the list shows.
+                // the rows already read or the retry the list shows. A change
+                // made while that page was in flight is kept, the way the page
+                // that succeeded keeps it.
+                guard listRevisions[kind, default: 0] == revision else { return }
                 updateList(
                     kind,
                     SavedList(
@@ -704,7 +707,7 @@ final class Store {
             // The names are resolved before the list is published, so every row
             // shows its English title as it is drawn.
             await resolveNames(in: result.items.map(\.title))
-            guard accountGeneration == generation else { return }
+            guard accountGeneration == generation, listRevisions[kind, default: 0] == revision else { return }
             let before = items.count
             items = unique(items + result.items)
             page += 1
@@ -1231,13 +1234,14 @@ final class Store {
     }
 
     func publicUpdates(_ friend: Friend, refresh: Bool = false) async throws -> [FriendUpdate] {
-        // The provider's updates answer first; a provider with nothing to give
-        // leaves the friend's own lists to name their recent changes, read from
-        // MyAnimeList's API and the Jikan v4 mirror behind it.
-        if let rows = try? await api.friendUpdates(friend, refresh: refresh).updates, !rows.isEmpty {
+        // A friend's recent changes are read from MyAnimeList's own lists first,
+        // which the account's token reads live and ordered by the moment each
+        // row changed; the provider stands behind them, because its updates are
+        // a copy that can be months old.
+        if let rows = try? await api.friendActivity(friend, refresh: refresh).updates, !rows.isEmpty {
             return rows
         }
-        return try await api.friendActivity(friend, refresh: refresh).updates
+        return try await api.friendUpdates(friend, refresh: refresh).updates
     }
 
     /// Activity already cached by the friends feed, used when a friend profile
@@ -1257,11 +1261,11 @@ final class Store {
     /// mirror answers the friends list for any public account, so a friend's
     /// page lists them the way the signed-in account's page does; Jikan Edge
     /// answers the same route behind it.
-    func friends(of friend: Friend) async throws -> [Friend] {
+    func friends(of friend: Friend, refresh: Bool = false) async throws -> [Friend] {
         if let listed = try? await api.profileFriends(for: friend.name) {
             return unique(listed.filter { $0.id != friend.id })
         }
-        let response = try await api.catalog("users/\(friend.name)/friends", [], refresh: false)
+        let response = try await api.catalog("users/\(friend.name)/friends", [], refresh: refresh)
         guard let entries: [Fields] = response.read("data") else {
             throw APIError(status: 0, message: "Could not load friends.")
         }

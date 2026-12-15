@@ -49,7 +49,7 @@ its own.
 
 | Source | Used for |
 | --- | --- |
-| MyAnimeList | OAuth sign-in, private lists and list edits, the reader's own statistics and friends' public lists for the feed |
+| MyAnimeList | OAuth sign-in, private lists and list edits, the reader's own statistics, and friends' public lists for the feed and their recent updates |
 | Jikan v4 mirror | Profiles read as data: friends, lists, statistics (counted from the lists when the statistics route does not hold the profile) and favorites, before any page is asked |
 | MyAnimeList pages | The statistics and favorites fallback behind the mirror, loaded by a web view's engine from the profile and favorites pages |
 | Tenrai | Preferred catalog source for search, rankings, details, reviews and stacks |

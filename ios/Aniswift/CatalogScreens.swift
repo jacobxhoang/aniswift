@@ -190,11 +190,6 @@ struct ListsScreen: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @State private var undo: ListUndo?
     @State private var saving: Set<String> = []
-    /// How long the top bar stays up once a read starts. A refresh of a short
-    /// list can finish inside a blink, and a bar that comes and goes that fast
-    /// is read as no bar at all: the two lists then disagree about whether the
-    /// app has one.
-    @State private var loadBarUntil: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     private let rowInset: CGFloat = 10
@@ -218,16 +213,6 @@ struct ListsScreen: View {
     /// Whether the list is narrowed at all, by a filter or by a search, so a
     /// group with no match is not drawn and a collapsed one opens itself.
     private var isNarrowed: Bool { isFiltering || !searchTerm.isEmpty }
-
-    /// Whether the top bar shows: a read of this kind is still running, or one
-    /// finished a moment ago, and the page has rows to hold it above (a first
-    /// load is the skeleton's job, not the bar's).
-    private var showsLoadBar: Bool {
-        guard store.lists[kind]?.isEmpty == false else { return false }
-        if store.listIsSyncing(kind) { return true }
-        guard let until = loadBarUntil else { return false }
-        return until > .now
-    }
 
     /// The airing anime in the list, whose schedules are read in one request so
     /// each row can name the episode that is really next.
