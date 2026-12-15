@@ -667,10 +667,11 @@ final class Store {
     /// snapshot and redraw every row one at a time, so a long list paid that cost
     /// fifty times and the rows moved under the reader's thumb while it ran. The
     /// pages go one at a time because the client already serialises
-    /// authenticated requests. A page that fails records the failure and stops
-    /// the run, a page that adds nothing ends it and clears the offer, a
-    /// cancelled run publishes nothing, and a very long list stops at
-    /// `listPageLimit` pages with its next page still offered.
+    /// authenticated requests. A page that fails publishes the pages read before
+    /// it, records the failure, keeps the failed page offered and stops the run,
+    /// a page that adds nothing ends it and clears the offer, a cancelled run
+    /// publishes nothing, and a very long list stops at `listPageLimit` pages
+    /// with its next page still offered.
     private func loadWholeList(_ kind: Kind, generation: UUID) async {
         guard let saved = savedLists[kind], saved.more, !wholeListReads.contains(kind) else { return }
         wholeListReads.insert(kind)
@@ -687,6 +688,14 @@ final class Store {
                 result = try await api.list(kind, page: page + 1)
             } catch {
                 guard accountGeneration == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+                // The pages read before the failure are published and the page
+                // that failed stays offered: one bad answer does not throw away
+                // the rows already read or the retry the list shows.
+                updateList(
+                    kind,
+                    SavedList(
+                        items: items, page: page, more: true,
+                        lastSyncedAt: savedLists[kind]?.lastSyncedAt))
                 listFailures[kind] = failureMessage(error)
                 if (error as? APIError)?.status == 401 { handle(error) }
                 return
