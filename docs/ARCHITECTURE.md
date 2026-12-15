@@ -112,6 +112,10 @@ State ownership:
 - **Keychain** — the MyAnimeList session (client ID, access token, refresh token, expiry).
 - **Caches directory** — list snapshot, friends-feed snapshot, public profile cache and saved title pages. All
   written with `.completeFileProtectionUntilFirstUserAuthentication`, off the main actor through `SnapshotWriter`.
+  A build the Keychain refuses — a simulator build without the Keychain entitlement answers `errSecMissingEntitlement`
+  to every `SecItemAdd` — keeps the MyAnimeList and AniList sessions there instead (`Aniswift-session-v1.json`,
+  `Aniswift-anilist-session-v1.json`) at the same protection; the Keychain stays the copy whenever it accepts the
+  item, and signing out removes both.
 - **UserDefaults** — settings (`aniswift.settings.*`), per-account custom lists and hidden titles, legacy saved
   favorites.
 - **Kingfisher** — poster/avatar memory (1 hour) and disk (30 days, 500 MB) caches; images are downsampled to the
@@ -139,8 +143,9 @@ State ownership:
 | MyAnimeList v2 | `https://api.myanimelist.net/v2` (OAuth: `https://myanimelist.net/v1/oauth2`) | Sign-in, identity, private lists, list edits, the account's own statistics (`anime_statistics`), and friends' public lists for the feed |
 | Tenrai | `https://api.tenrai.org/v1` | Preferred catalog: search, seasons, rankings, details, relations, cast, reviews, themes, genres, stacks |
 | Jikan Edge | `https://jikan.lucashdo.com/v1` | Catalog fallback, and the public page reads behind MyAnimeList's own |
+| Jikan v4 mirror | `https://jikan.aarecords.tech/v4` (no key; 3 req/s, 60/min per IP) | Public user data read as data (snake_case v4) before any page: `users/{name}/friends`, `…/animelist`, `…/mangalist` (the whole list in one answer), `…/statistics` where the mirror holds the profile, and `…/favorites`. A profile whose statistics route answers 404 has its counts, mean score and episodes or chapters counted from the two lists |
 | AniList | `https://graphql.anilist.co` (OAuth: `https://anilist.co/api/v2/oauth/authorize`) | Settings → AniList: sign-in and a **read-only** view of the account's lists, plus the next-episode schedule it publishes, which needs no session |
-| MyAnimeList profile pages | `https://myanimelist.net/profile/{name}/`, `…/friends`, `…/favorites`, loaded by a hidden `WKWebView` | Statistics, friends and favorites for both kinds, read before the provider |
+| MyAnimeList profile pages | `https://myanimelist.net/profile/{name}/`, `…/friends`, `…/favorites`, loaded by a hidden `WKWebView` | The fallback behind the Jikan v4 mirror and the provider: statistics (for the days only the page carries) and favorites |
 
 Schema differences, confirmed with live read-only requests:
 
@@ -294,6 +299,7 @@ On top of that:
 | Catalog memory cache | 5-minute TTL keyed by resolved URL, 1 minute for `users/*` lists, friends and activity so user data refreshes on open; capped at 160 entries with oldest-first eviction; `refresh: true` bypasses reads but still writes. A title page also seeds `record` from `cachedDetail` so a revisit paints its summary and sections before the network answers. `hasCachedCatalog` lets Settings report catalog-only caches; `clearCatalogCache()` drops the dictionary and the saved detail files. |
 | Saved title pages | `Caches/AniswiftDetailCache/<kind>-<id>-full.json`: the raw `anime|manga/{id}/full` body written after a successful catalog read (< 2 MB). Used only when the live request fails and nothing is in memory: the page paints the saved payload under a “Showing saved data” note with Retry, instead of an error or an empty screen. |
 | In-flight de-duplication | one shared `Task` per catalog URL |
+| Jikan v4 mirror cache | Answers kept 1 minute keyed by URL (`mirrorCache`), refusals remembered for the same minute (`mirrorMisses`), and list documents kept as bytes (`mirrorDocuments`, 8 entries) and decoded off the main actor by `API.decodeMirrorList`, so a profile's long list is neither downloaded nor parsed on every open. A profile's favorites that failed are not asked for again for 5 minutes unless the reader pulls (`favoritesFailedAt`), and the hidden web view's page loads time out at 12 s and remember a page that came back without its markers for a minute. |
 | Title lookups | one `Task` per `Title.id`; a 6-slot `CheckedContinuation` gate limits concurrent Tenrai detail fetches |
 | List snapshot | `Aniswift-lists-v1.json`: account + `[Kind: SavedList(items, page, more, needsReconciliation)]` |
 | Friends feed | `Aniswift-friends-feed-v1.json`: account ID, friends, activity, checked count, history cursors, page |
@@ -311,6 +317,9 @@ Concurrency patterns:
   `API.friendListPage`): `Fields` wraps a decoder container and cannot leave the thread that decoded it, so the
   rows are built there and only values come back. Six friends are then six requests in flight instead of six
   tasks waiting to parse on the main thread, and the decoded rows are cached for the same one-minute lifetime.
+- The saved snapshots are read off the main actor at launch: `Store.restore` and `connected` read
+  `ListCache`, `FriendFeedCache` and `ProfileCache` in detached tasks, so the first screen does not wait for
+  their JSON to decode, and the mirror's list documents are parsed the same way (`API.decodeMirrorList`).
 - Discover loads 10 shelves in batches of 3 task groups; the friend feed walks twelve friends at a time with six
   concurrent `publicUpdates` calls, in up to four groups per page, and then fills from four list pages at a time
   (twice) while the page is still thin, until it holds 30 rows or has walked every page it can reach — one
@@ -506,9 +515,14 @@ its `commits` job are gone: one push is one build, and a release is a tag.
    friend-feed cursor bookkeeping and the OAuth callback validation; there are no UI or live-network tests. The
    test job is advisory until `TESTS_GATE=on`, and the format job is still not a dependency of the IPA job, so
    style regressions can ship.
-2. **Two critical-path third-party proxies.** Tenrai serves the catalog; Jikan Edge serves every public user
-   feature. Catalog has a Tenrai → Jikan Edge fallback; `users/*` has **none** (Tenrai rejects `/users/*` with
-   `404 ROUTE_NOT_FOUND`), so the feed and profiles fail together if Jikan Edge is down. The app keeps the last
+2. **Third-party proxies on the critical path.** Tenrai serves the catalog; Jikan Edge serves the catalog fallback
+   and `users/*` (Tenrai rejects `/users/*` with `404 ROUTE_NOT_FOUND`). Jikan Edge's profile routes
+   (`/users/{name}`, `/statistics`, `/friends`, `/favorites`) answer 502 `UPSTREAM_SUSPICIOUS`, so the app reads
+   around them: friends, lists, statistics and favorites come from the Jikan v4 mirror
+   (`jikan.aarecords.tech/v4`), which serves them as data; the profile pages through the hidden `WKWebView` stand
+   behind the mirror; the feed's activity and lists come from MyAnimeList's own API with the account's token, and
+   from Jikan Edge's list rows when that API refuses. The mirror's `statistics` route answers only for profiles it
+   already holds and its `favorites` and `full` routes answer 404. The app keeps the last
    profile snapshot and friends feed on screen with a “Showing saved data” note, surfaces
    `meta.stale`/`refreshFailed`, and retries with 15/30/60 s backoff, but no alternative provider for public user
    data exists.

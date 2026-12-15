@@ -62,36 +62,69 @@ private enum SessionKeychain {
         kSecAttrAccount as String: "mal-native-session"
     ]
 
+    /// Where the session goes when the Keychain refuses it. A build that runs
+    /// without the entitlement that lets it write to the Keychain — a simulator
+    /// build installed unsigned, for one — answers every `SecItemAdd` with
+    /// `errSecMissingEntitlement`, and sign-in used to fail on the save alone.
+    /// The file sits beside the other snapshots, carries the same protection
+    /// until the device is first unlocked, and is removed when the Keychain
+    /// takes the item.
+    private static let file = URL.cachesDirectory.appending(path: "Aniswift-session-v1.json")
+
     static func read() -> MALSession? {
         var query = key
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+           let data = result as? Data,
+           let session = try? JSONDecoder().decode(MALSession.self, from: data) {
+            return session
+        }
+        guard let data = try? Data(contentsOf: file) else { return nil }
         return try? JSONDecoder().decode(MALSession.self, from: data)
     }
 
     static func write(_ session: MALSession?) throws {
         guard let session else {
             let status = SecItemDelete(key as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw failure() }
+            try? FileManager.default.removeItem(at: file)
             WidgetCredentials.remove()
+            guard status == errSecSuccess || status == errSecItemNotFound || status == errSecMissingEntitlement
+            else { throw failure(status) }
             return
         }
-        let value = [kSecValueData as String: try JSONEncoder().encode(session)]
-        let status = SecItemUpdate(key as CFDictionary, value as CFDictionary)
-        if status == errSecItemNotFound {
-            var query = key.merging(value) { _, new in new }
-            query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw failure() }
-        } else if status != errSecSuccess { throw failure() }
+        let data = try JSONEncoder().encode(session)
+        let status = save(data)
+        if status == errSecSuccess {
+            try? FileManager.default.removeItem(at: file)
+        } else {
+            guard (try? data.write(
+                to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+            else { throw failure(status) }
+        }
         // A widget's button reaches MyAnimeList with the same token, from the
         // App Group container the extension can read.
         WidgetCredentials.write(token: session.accessToken, expiresAt: session.expiresAt)
     }
 
-    static func failure() -> APIError {
-        APIError(status: 0, message: "Could not save the MyAnimeList session.")
+    /// Writes the item, replacing one an earlier signing identity left behind:
+    /// an item added under another access group cannot be updated in place, so
+    /// the add is asked again once the stale item is gone.
+    private static func save(_ data: Data) -> OSStatus {
+        let value = [kSecValueData as String: data]
+        let updated = SecItemUpdate(key as CFDictionary, value as CFDictionary)
+        if updated != errSecItemNotFound { return updated }
+        var query = key.merging(value) { _, new in new }
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let added = SecItemAdd(query as CFDictionary, nil)
+        guard added == errSecDuplicateItem else { return added }
+        SecItemDelete(key as CFDictionary)
+        return SecItemAdd(query as CFDictionary, nil)
+    }
+
+    static func failure(_ status: OSStatus) -> APIError {
+        APIError(status: 0, message: "Could not save the MyAnimeList session (Keychain error \(status)).")
     }
 }
 
@@ -149,7 +182,8 @@ protocol APIClient: AnyObject {
     func myMangaStats() async throws -> ProfileStats?
     /// A profile's statistics, read from the page MyAnimeList serves.
     func profileStatistics(for name: String) async throws -> ProfileStats
-    /// A profile's friends, read from the page MyAnimeList serves.
+    /// A profile's friends, read from the Jikan v4 mirror and, when it does not
+    /// answer, from the friends page MyAnimeList serves.
     func profileFriends(for name: String) async throws -> [Friend]
     /// A profile's favorites, read from the one favorites page MyAnimeList
     /// serves: both kinds of title and the characters and people beside them,
@@ -176,6 +210,9 @@ final class API: APIClient {
     private static let oauth = URL(string: "https://myanimelist.net/v1/oauth2")!
     private let tenrai = URL(string: "https://api.tenrai.org/v1")!
     private let jikan = URL(string: "https://jikan.lucashdo.com/v1")!
+    /// The hosted Jikan v4 mirror, whose `users/` routes ask MyAnimeList's pages
+    /// live while Jikan Edge's profile routes answer 502.
+    private let mirror = URL(string: "https://jikan.aarecords.tech/v4")!
     private var malSession = SessionKeychain.read()
     private var sessionGeneration = UUID()
     private var signingIn = false
@@ -184,6 +221,16 @@ final class API: APIClient {
     private var cached: [URL: (Date, Fields)] = [:]
     private var cachedUpdates: [URL: (date: Date, updates: [FriendUpdate], freshness: CatalogFreshness)] = [:]
     private var cachedListPages: [URL: (date: Date, page: Page<FriendUpdate>)] = [:]
+    /// The mirror's answers and its refusals, both kept for the minute the
+    /// other public reads are. A profile's list is a large document and its
+    /// statistics are refused for every profile but the reader's own; neither
+    /// should be asked for again on every open.
+    private var mirrorCache: [URL: (date: Date, fields: Fields)] = [:]
+    private var mirrorMisses: [URL: Date] = [:]
+    /// The mirror's list documents, kept as bytes for the minute the other
+    /// public reads are: they are decoded off the main actor, and a repeat read
+    /// of the same list does not download it again.
+    private var mirrorDocuments: [URL: (date: Date, data: Data)] = [:]
     private var catalogRequests: [URL: Task<(Fields, Data), Error>] = [:]
     private let catalogCacheLimit = 160
     private static let catalogLifetime: TimeInterval = 300
@@ -445,6 +492,15 @@ final class API: APIClient {
     /// One page of a friend's public list, decoded the same way. A pull to
     /// refresh passes `refresh` so the minute of cached pages is not handed back.
     func friendListPage(
+        _ friend: Friend, kind: Kind, page: Int, limit: Int, refresh: Bool
+    ) async throws -> Page<FriendUpdate> {
+        try await jikanListPage(friend, kind: kind, page: page, limit: limit, refresh: refresh)
+    }
+
+    /// Jikan Edge's list route for a friend: its rows carry the moment each
+    /// entry last changed, which is what the feed sorts on, so the pages the
+    /// feed walks read from here rather than from the mirror's undated rows.
+    private func jikanListPage(
         _ friend: Friend, kind: Kind, page: Int, limit: Int, refresh: Bool
     ) async throws -> Page<FriendUpdate> {
         let url = Self.url(jikan, "users/\(friend.name)/\(kind.rawValue)list", [
@@ -739,10 +795,14 @@ final class API: APIClient {
         return try account(from: fields)
     }
 
-    /// A profile's friends, scraped from the friends page MyAnimeList serves.
-    /// Jikan asks that page on its own with `?p=` paging, rather than the
-    /// preview block on the profile page, so the page names the whole list.
+    /// A profile's friends, read from the Jikan v4 mirror first: it asks
+    /// MyAnimeList's friends page live and answers with the names, the pictures
+    /// and the paging the page itself draws, which Jikan Edge's profile routes
+    /// no longer serve. The friends page is the fallback behind it.
     func profileFriends(for name: String) async throws -> [Friend] {
+        if let mirrored = try? await mirrorFriends(for: name), !mirrored.isEmpty {
+            return mirrored
+        }
         guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "https://myanimelist.net/profile/\(user)/friends")
         else { throw APIError(status: 0, message: "That profile name cannot be read.") }
@@ -759,6 +819,275 @@ final class API: APIClient {
         return ProfilePage.friends(in: html)
     }
 
+    /// A request to the Jikan v4 mirror, which serves a profile's friends and
+    /// lists live while Jikan Edge's profile routes answer 502. An answer is
+    /// kept for the minute the other public reads are — a profile's list is one
+    /// large document that both the totals and the list screen ask for — and a
+    /// route the mirror refused is remembered for that minute too, so a profile
+    /// whose favorites or statistics it does not carry is not made to wait on
+    /// the same refusal every time the page opens.
+    private func mirrorRequest(
+        _ path: String, _ query: [URLQueryItem] = [], refresh: Bool = false
+    ) async throws -> Fields {
+        let url = Self.url(mirror, path, query)
+        if !refresh, let entry = mirrorCache[url], Date().timeIntervalSince(entry.date) < Self.userLifetime {
+            return entry.fields
+        }
+        if !refresh, let missed = mirrorMisses[url], Date().timeIntervalSince(missed) < Self.userLifetime {
+            throw APIError(status: 404, message: "The mirror did not answer this resource.")
+        }
+        do {
+            let (fields, _) = try await request(
+                URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
+            mirrorCache[url] = (.now, fields)
+            if mirrorCache.count > catalogCacheLimit {
+                let oldest = mirrorCache.sorted { $0.value.date < $1.value.date }
+                for entry in oldest.prefix(mirrorCache.count - catalogCacheLimit) {
+                    mirrorCache.removeValue(forKey: entry.key)
+                }
+            }
+            return fields
+        } catch {
+            mirrorMisses[url] = .now
+            throw error
+        }
+    }
+
+    /// The mirror's path for a profile, with the name escaped for it.
+    private func mirrorPath(_ name: String, _ suffix: String) throws -> String {
+        guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+        else { throw APIError(status: 0, message: "That profile name cannot be read.") }
+        return "users/\(user)\(suffix)"
+    }
+
+    /// The friends the Jikan v4 mirror publishes: every row names the user,
+    /// their profile and the picture beside it, and `pagination.has_next_page`
+    /// says whether another page follows. The mirror allows three requests a
+    /// second, so the pages are spaced, and ten pages is the most a profile is
+    /// read for. An answer with no rows is not taken for an empty friends list
+    /// — the friends page still gets its say.
+    private func mirrorFriends(for name: String) async throws -> [Friend] {
+        let path = try mirrorPath(name, "/friends")
+        var friends: [Friend] = []
+        var page = 1
+        while page <= 10 {
+            if page > 1 { try await Task.sleep(for: .milliseconds(350)) }
+            let query = page == 1 ? [] : [URLQueryItem(name: "page", value: String(page))]
+            let fields = try await mirrorRequest(path, query)
+            let rows: [Fields] = fields.read("data") ?? []
+            for row in rows {
+                guard let entry: Fields = row.read("user"), let friend = Friend(entry) else { continue }
+                friends.append(friend)
+            }
+            let pagination: Fields? = fields.read("pagination")
+            let more: Bool = pagination?.read("has_next_page", "hasNextPage") ?? false
+            if !more || rows.isEmpty { break }
+            page += 1
+        }
+        return friends
+    }
+
+    /// A profile's statistics as the Jikan v4 mirror publishes them: both kinds
+    /// with their days, mean scores and status counts, in the shape the page
+    /// carries and the provider's copy did.
+    private func mirrorStatistics(for name: String) async throws -> ProfileStats {
+        let fields = try await mirrorRequest(try mirrorPath(name, "/statistics"))
+        guard let data: Fields = fields.read("data"), let stats = ProfileStats(data) else {
+            throw APIError(status: 0, message: "\(name)'s statistics were not on the mirror.")
+        }
+        return stats
+    }
+
+    /// A profile's favorites as the Jikan v4 mirror publishes them: the titles
+    /// of both kinds and the characters and people beside them, in the rails
+    /// the favorites page draws.
+    private func mirrorFavorites(for name: String) async throws -> ProfileFavoritesPage {
+        let fields = try await mirrorRequest(try mirrorPath(name, "/favorites"))
+        guard let data: Fields = fields.read("data") else {
+            throw APIError(status: 0, message: "\(name)'s favorites were not on the mirror.")
+        }
+        var favorites = ProfileFavoritesPage()
+        for kind in Kind.allCases {
+            let rows: [Fields] = data.read(kind.rawValue) ?? []
+            favorites.titles[kind] = rows.compactMap { Title($0, kind: kind) }
+        }
+        let characters: [Fields] = data.read("characters") ?? []
+        let people: [Fields] = data.read("people") ?? []
+        favorites.characters = characters.compactMap(CharacterReference.init)
+        favorites.people = people.compactMap(PersonReference.init)
+        let named = favorites.titles.values.contains { !$0.isEmpty }
+        guard named || !favorites.characters.isEmpty || !favorites.people.isEmpty else {
+            throw APIError(status: 0, message: "\(name)'s favorites were not on the mirror.")
+        }
+        return favorites
+    }
+
+    /// A profile's list as the app draws it, built through the same decoder a
+    /// page read uses. The document is large — a few hundred KB for a long list
+    /// — so the bytes are asked for off the main actor and decoded there too,
+    /// and the last answer is kept for the minute the other public reads are.
+    /// The mirror's rows carry no moment they changed, so the feed still reads
+    /// its dates from the provider's list.
+    private func mirrorList(for name: String, kind: Kind) async throws -> [FriendUpdate] {
+        let url = Self.url(mirror, try mirrorPath(name, kind == .anime ? "/animelist" : "/mangalist"))
+        let data: Data
+        if let entry = mirrorDocuments[url], Date().timeIntervalSince(entry.date) < Self.userLifetime {
+            data = entry.data
+        } else if let missed = mirrorMisses[url], Date().timeIntervalSince(missed) < Self.userLifetime {
+            throw APIError(status: 404, message: "The mirror did not answer this resource.")
+        } else {
+            do {
+                data = try await Self.data(URLRequest(
+                    url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
+                mirrorDocuments[url] = (.now, data)
+                if mirrorDocuments.count > 8 { mirrorDocuments.removeAll(keepingCapacity: true) }
+            } catch {
+                mirrorMisses[url] = .now
+                throw error
+            }
+        }
+        let rows = try await Self.decodeMirrorList(
+            data, kind: kind, friend: Friend(name: name, avatar: nil))
+        guard !rows.isEmpty else {
+            throw APIError(status: 0, message: "\(name)'s \(kind.rawValue) list is empty on the mirror.")
+        }
+        return rows
+    }
+
+    /// The rows of a mirror list document, decoded off the main actor so the
+    /// parse of a long list does not hold a frame.
+    nonisolated static func decodeMirrorList(
+        _ data: Data, kind: Kind, friend: Friend
+    ) async throws -> [FriendUpdate] {
+        let fields = try JSONDecoder().decode(Fields.self, from: data)
+        let rows: [Fields] = fields.read("data") ?? []
+        return mirrorRows(rows, kind: kind, friend: friend)
+    }
+
+    nonisolated private static func mirrorRows(
+        _ rows: [Fields], kind: Kind, friend: Friend
+    ) -> [FriendUpdate] {
+        rows.compactMap { row -> FriendUpdate? in
+            guard let media: Fields = row.read(kind == .anime ? "anime" : "manga"),
+                  let id: Int = media.read("mal_id"),
+                  let name = media.string("title")
+            else { return nil }
+            let code: Int = row.read(kind == .anime ? "watching_status" : "reading_status") ?? 1
+            let progress: Int = kind == .anime
+                ? row.read("episodes_watched") ?? 0
+                : row.read("chapters_read") ?? 0
+            let total: Int = kind == .anime
+                ? media.read("episodes") ?? 0 : media.read("chapters") ?? 0
+            let images: Fields? = media.read("images")
+            let jpg: Fields? = images?.read("jpg")
+            let webp: Fields? = images?.read("webp")
+            let picture = jpg?.string("large_image_url", "image_url")
+                ?? webp?.string("large_image_url", "image_url") ?? ""
+            guard let fields = ProfilePage.rowFields(
+                id: id, title: name, image: picture, date: "",
+                status: mirrorStatus(code, kind: kind), progress: progress, total: total,
+                score: row.read("score") ?? 0),
+                let title = Title(fields, kind: kind)
+            else { return nil }
+            return FriendUpdate(friend: friend, title: title, fields: fields)
+        }
+    }
+
+    /// The status a mirror list row's number names, keyed the way the app
+    /// files an entry: 1 watching, 2 completed, 3 on hold, 4 dropped, 6 planned.
+    nonisolated private static func mirrorStatus(_ code: Int, kind: Kind) -> String {
+        if code == 2 { return "completed" }
+        if code == 3 { return "on_hold" }
+        if code == 4 { return "dropped" }
+        if code == 6 { return kind == .anime ? "plan_to_watch" : "plan_to_read" }
+        return kind == .anime ? "watching" : "reading"
+    }
+
+    /// A profile's list as Jikan Edge names it. The mirror refuses the manga
+    /// list — its route answers 500 for every profile checked — so the kind it
+    /// cannot answer is read from the provider's list pages instead.
+    private func providerList(for name: String, kind: Kind) async throws -> [FriendUpdate] {
+        let friend = Friend(name: name, avatar: nil)
+        var rows: [FriendUpdate] = []
+        var page = 1
+        while page <= 4 {
+            let result = try await jikanListPage(
+                friend, kind: kind, page: page, limit: 300, refresh: false)
+            rows += result.items
+            guard result.more, !result.items.isEmpty else { break }
+            page += 1
+        }
+        guard !rows.isEmpty else {
+            throw APIError(status: 0, message: "\(name)'s \(kind.rawValue) list is empty at the provider.")
+        }
+        return rows
+    }
+
+    /// The totals a profile's own lists add up to, for a profile the mirror
+    /// answers a list for but not a statistics block: every status counted, the
+    /// mean of the scores given and the episodes or chapters read. Each kind
+    /// reads from the route that serves it; days stay the page's to give.
+    private func countedStatistics(for name: String) async throws -> ProfileStats {
+        // Both lists are asked for together: the totals are a sum over the two,
+        // and a profile with long lists should wait for the slower one alone.
+        async let animeRows = mirrorList(for: name, kind: .anime)
+        async let mangaRows = providerList(for: name, kind: .manga)
+        let anime = try? await animeRows
+        let manga = try? await mangaRows
+        let animeTotals = anime.flatMap { $0.isEmpty ? nil : Self.totals($0, kind: .anime) }
+        let mangaTotals = manga.flatMap { $0.isEmpty ? nil : Self.totals($0, kind: .manga) }
+        guard animeTotals != nil || mangaTotals != nil else {
+            throw APIError(status: 0, message: "\(name)'s lists were not on the mirror.")
+        }
+        return ProfileStats(
+            animeCount: animeTotals?.count,
+            mangaCount: mangaTotals?.count,
+            daysWatched: nil,
+            chaptersRead: mangaTotals?.progress,
+            animeDetails: animeTotals.map {
+                ProfileMediaStats(statusCounts: $0.statuses, meanScore: $0.meanScore,
+                                  days: nil, progress: $0.progress, volumes: nil)
+            },
+            mangaDetails: mangaTotals.map {
+                ProfileMediaStats(statusCounts: $0.statuses, meanScore: $0.meanScore,
+                                  days: nil, progress: $0.progress, volumes: nil)
+            })
+    }
+
+    private struct ListTotals {
+        let count: Int
+        let statuses: [String: Int]
+        let meanScore: Double?
+        let progress: Int
+    }
+
+    private static func totals(_ rows: [FriendUpdate], kind: Kind) -> ListTotals {
+        var statuses = Dictionary(uniqueKeysWithValues: kind.statuses.map { ($0, 0) })
+        var scores = 0
+        var scored = 0
+        var progress = 0
+        for row in rows {
+            statuses[statusName(row.status, kind: kind), default: 0] += 1
+            if let score = row.score, score > 0 {
+                scores += score
+                scored += 1
+            }
+            progress += row.progress ?? 0
+        }
+        let mean = scored > 0 ? Double(scores) / Double(scored) : nil
+        return ListTotals(count: rows.count, statuses: statuses,
+                          meanScore: mean.map { ($0 * 100).rounded() / 100 },
+                          progress: progress)
+    }
+
+    /// The status a list row names, filed the way `kind` keys its five.
+    private static func statusName(_ raw: String?, kind: Kind) -> String {
+        let value = (raw ?? "").lowercased().replacingOccurrences(of: " ", with: "_")
+        if kind.statuses.contains(value) { return value }
+        if value.hasPrefix("plan_to") { return kind.statuses[kind.statuses.count - 1] }
+        return kind.statuses[0]
+    }
+
     /// The favorites page MyAnimeList serves for a profile.
     private func favoritesPage(for name: String) async throws -> String {
         guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
@@ -767,10 +1096,13 @@ final class API: APIClient {
         return try await page(url, name: name, expecting: ["boxlist-container"])
     }
 
-    /// A profile's own anime or manga list, scraped from the page MyAnimeList
-    /// serves: the page carries every row as JSON in its `data-items` attribute,
-    /// so the whole list arrives in one request rather than a page at a time.
+    /// A profile's own anime or manga list. The Jikan v4 mirror names the whole
+    /// list in one request, the provider's list pages answer the kind the mirror
+    /// refuses, and the page MyAnimeList serves stands behind both with every
+    /// row as JSON in its `data-items` attribute.
     func profileList(for name: String, kind: Kind) async throws -> [FriendUpdate] {
+        if let mirrored = try? await mirrorList(for: name, kind: kind) { return mirrored }
+        if let listed = try? await providerList(for: name, kind: kind) { return listed }
         guard let user = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(
                 string: "https://myanimelist.net/\(kind == .anime ? "animelist" : "mangalist")/\(user)")
@@ -816,12 +1148,13 @@ final class API: APIClient {
         return updates
     }
 
-    /// A profile's favorites, scraped from the favorites page MyAnimeList
-    /// serves: both kinds of title and the characters and people beside them
-    /// all come from that page, so a profile costs one request rather than one
-    /// per rail. A page that carries none of them did not serve the profile,
-    /// so it is a failed read rather than a profile with no favorites.
+    /// A profile's favorites. The Jikan v4 mirror answers them first; a mirror
+    /// that does not serve the route leaves the favorites page, which carries
+    /// all four rails in one request. A page that carries none of them did not
+    /// serve the profile, so it is a failed read rather than a profile with no
+    /// favorites.
     func profileFavorites(for name: String) async throws -> ProfileFavoritesPage {
+        if let mirrored = try? await mirrorFavorites(for: name) { return mirrored }
         let html = try await favoritesPage(for: name)
         var favorites = ProfileFavoritesPage()
         for kind in Kind.allCases {
@@ -848,41 +1181,44 @@ final class API: APIClient {
             url, name: name, expecting: [#"<div id="anime-stats""#, #"<div class="stats anime""#])
     }
 
-    /// A page MyAnimeList serves, loaded by the browser engine the site is
-    /// written for and, when that engine cannot load it, asked for as a
-    /// request: the site answers a plain request with an acceptance page that
-    /// carries none of the profile, so the browser is what a page is read
-    /// through, and the request is only the fallback behind it. `markers` name
-    /// what the page carries, so an acceptance page is not taken for it.
+    /// A page MyAnimeList serves. The page is asked for as a browser asks
+    /// first — a request answers in milliseconds when the site lets it through,
+    /// and the acceptance page the site gives a client it does not know carries
+    /// none of the markers, so it is not taken for the page. What the request
+    /// cannot carry is loaded by the browser engine the site is written for,
+    /// which brings its own cookies, network stack and JavaScript. `markers`
+    /// name what the page carries for the read that asks for it.
     private func page(_ url: URL, name: String, expecting markers: [String]) async throws -> String {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 15)
+        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        var status = 0
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if (200..<300).contains(status), let html = String(data: data, encoding: .utf8),
+               markers.isEmpty || markers.contains(where: { html.contains($0) }) {
+                return html
+            }
+        } catch {
+            // The browser behind this request may still load the page.
+        }
         if let html = try? await PageBrowser.shared.html(for: url, expecting: markers) {
             return html
         }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
-                                 timeoutInterval: 25)
-        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("text/html", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw APIError(status: 0, message: "MyAnimeList did not respond.")
-        }
-        guard (200..<300).contains(http.statusCode),
-              let html = String(data: data, encoding: .utf8)
-        else {
-            throw APIError(status: http.statusCode,
-                           message: "The page for \(name) could not be read from MyAnimeList.")
-        }
-        return html
+        throw APIError(status: status,
+                       message: "The page for \(name) could not be read from MyAnimeList.")
     }
 
-    /// A profile's statistics, scraped from the page MyAnimeList serves to a
-    /// browser. The API publishes anime totals alone, and the public provider
-    /// offers a copy a week old, so the page is read for both kinds at once.
-    /// A page that carries no totals did not serve the profile: MyAnimeList
-    /// answers a client it does not take for a browser with an acceptance page
-    /// that has none of the blocks, so that answer is a failed read rather
-    /// than a profile whose totals are nil.
+    /// A profile's statistics. The Jikan v4 mirror is the read that answers —
+    /// its statistics route when it holds the profile, and otherwise the totals
+    /// its list routes add up to — so a profile's counts, mean score and
+    /// episodes or chapters arrive without a page. The page stays behind both
+    /// for the figures only it carries, the days watched and read.
     func profileStatistics(for name: String) async throws -> ProfileStats {
+        if let mirrored = try? await mirrorStatistics(for: name) { return mirrored }
+        if let counted = try? await countedStatistics(for: name) { return counted }
         let html = try await profilePage(for: name)
         // A page that carries no totals cannot be drawn as a profile either: a
         // list nobody can see and a page MyAnimeList would not serve both come
@@ -971,14 +1307,21 @@ final class API: APIClient {
     func friendActivity(
         _ friend: Friend, refresh: Bool
     ) async throws -> (updates: [FriendUpdate], freshness: CatalogFreshness) {
+        // Both kinds are read together, so a friend's anime and manga changes
+        // land in one round trip's time rather than two.
+        async let anime = listActivity(friend, kind: .anime, refresh: refresh)
+        async let manga = listActivity(friend, kind: .manga, refresh: refresh)
         var updates: [FriendUpdate] = []
         var failure: Error?
-        for kind in Kind.allCases {
-            do {
-                updates += try await listActivity(friend, kind: kind, refresh: refresh)
-            } catch {
-                failure = error
-            }
+        do {
+            updates += try await anime
+        } catch {
+            failure = error
+        }
+        do {
+            updates += try await manga
+        } catch {
+            failure = error
         }
         guard !updates.isEmpty else {
             throw failure ?? APIError(status: 0, message: "\(friend.name) has no public list activity.")
@@ -998,6 +1341,25 @@ final class API: APIClient {
         {
             return entry.updates
         }
+        var rows: [FriendUpdate]
+        do {
+            rows = try await tokenActivity(friend, kind: kind, path: path)
+        } catch {
+            try Task.checkCancellation()
+            // MyAnimeList's API would not serve the list, so the rows come from
+            // Jikan Edge's list route, whose rows carry the moment each entry
+            // changed and which answers for any public account.
+            rows = try await edgeActivity(friend, kind: kind, refresh: refresh)
+        }
+        activityCache[key] = (.now, rows)
+        return rows
+    }
+
+    /// One kind of a friend's activity from MyAnimeList's own API, ordered by
+    /// the time each row last changed.
+    private func tokenActivity(
+        _ friend: Friend, kind: Kind, path: String
+    ) async throws -> [FriendUpdate] {
         let fields = try await privateRequest(path, [
             URLQueryItem(name: "sort", value: "list_updated_at"),
             URLQueryItem(name: "limit", value: String(Self.activityLimit)),
@@ -1005,7 +1367,7 @@ final class API: APIClient {
             URLQueryItem(name: "fields", value: "list_status,num_episodes,num_chapters,main_picture,title"),
         ])
         let entries: [Fields] = fields?.read("data") ?? []
-        let rows = entries.compactMap { entry -> FriendUpdate? in
+        return entries.compactMap { entry -> FriendUpdate? in
             guard let node: Fields = entry.read("node"),
                   let status: Fields = entry.read("list_status"),
                   let id: Int = node.read("id"), let title: String = node.read("title")
@@ -1026,8 +1388,25 @@ final class API: APIClient {
             guard let fields, let resolved = Title(fields, kind: kind) else { return nil }
             return FriendUpdate(friend: friend, title: resolved, fields: fields)
         }
-        activityCache[key] = (.now, rows)
-        return rows
+    }
+
+    /// One kind of a friend's activity from Jikan Edge's list route: the pages
+    /// are walked until a screenful of dated rows is in hand and the newest of
+    /// them are returned, in the same shape the feed draws.
+    private func edgeActivity(
+        _ friend: Friend, kind: Kind, refresh: Bool
+    ) async throws -> [FriendUpdate] {
+        var dated: [FriendUpdate] = []
+        var page = 1
+        while page <= 4, dated.count < Self.activityLimit {
+            let rows = try await jikanListPage(
+                friend, kind: kind, page: page, limit: 300, refresh: refresh)
+            dated += rows.items.filter { $0.date != nil }
+            guard rows.more else { break }
+            page += 1
+        }
+        let sorted = dated.sorted { ($0.date ?? "") > ($1.date ?? "") }
+        return Array(sorted.prefix(Self.activityLimit))
     }
 
     /// The browser the Profile page is asked as, because MyAnimeList serves the
@@ -1759,33 +2138,54 @@ private enum AniListKeychain {
         kSecAttrAccount as String: "anilist-session",
     ]
 
+    /// The copy kept when the Keychain refuses the item, as the MyAnimeList
+    /// session's is: a build without the Keychain entitlement saves its sign-in
+    /// here instead of failing on the save.
+    private static let file = URL.cachesDirectory.appending(path: "Aniswift-anilist-session-v1.json")
+
     static func read() -> AniListSession? {
         var query = key
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+           let data = result as? Data,
+           let session = try? JSONDecoder().decode(AniListSession.self, from: data) {
+            return session
+        }
+        guard let data = try? Data(contentsOf: file) else { return nil }
         return try? JSONDecoder().decode(AniListSession.self, from: data)
     }
 
     static func write(_ session: AniListSession) throws {
-        let value = [kSecValueData as String: try JSONEncoder().encode(session)]
-        let status = SecItemUpdate(key as CFDictionary, value as CFDictionary)
+        let data = try JSONEncoder().encode(session)
+        let value = [kSecValueData as String: data]
+        var status = SecItemUpdate(key as CFDictionary, value as CFDictionary)
         if status == errSecItemNotFound {
             var query = key.merging(value) { _, new in new }
             query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw failure() }
-        } else if status != errSecSuccess {
-            throw failure()
+            status = SecItemAdd(query as CFDictionary, nil)
+            if status == errSecDuplicateItem {
+                SecItemDelete(key as CFDictionary)
+                status = SecItemAdd(query as CFDictionary, nil)
+            }
+        }
+        if status == errSecSuccess {
+            try? FileManager.default.removeItem(at: file)
+        } else {
+            guard (try? data.write(
+                to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+            else { throw failure(status) }
         }
     }
 
     static func remove() {
         SecItemDelete(key as CFDictionary)
+        try? FileManager.default.removeItem(at: file)
     }
 
-    static func failure() -> APIError {
-        APIError(status: 0, message: "Could not save the AniList session.")
+    static func failure(_ status: OSStatus) -> APIError {
+        APIError(status: 0, message: "Could not save the AniList session (Keychain error \(status)).")
     }
 }
 
@@ -2195,12 +2595,20 @@ final class PageBrowser: NSObject, WKNavigationDelegate {
     /// The pages already loaded, kept for the minute the other public reads
     /// are, so one profile's rails cost one load rather than one each.
     private var pages: [URL: (html: String, savedAt: Date)] = [:]
+    /// Pages that came back without any of the markers the read asked for.
+    /// A profile whose favorites page answers with the acceptance page is
+    /// answered at once for the minute the loaded pages live, rather than
+    /// making the next open wait for two more page loads before saying so.
+    private var misses: [URL: Date] = [:]
     private var view: WKWebView?
     private var navigation: CheckedContinuation<Void, Error>?
     private var busy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private static let lifetime: TimeInterval = 60
     private static let limit = 40
+    /// How long one page load may take. A page that has not loaded in this
+    /// long is not the page, and the read behind it answers instead.
+    private static let timeout: TimeInterval = 12
 
     /// The page's HTML, or the reason the engine could not load it. `markers`
     /// name what the page carries for the read that asks for it, so a page with
@@ -2208,6 +2616,10 @@ final class PageBrowser: NSObject, WKNavigationDelegate {
     /// not seen yet — is loaded once more rather than read as the profile.
     func html(for url: URL, expecting markers: [String]) async throws -> String {
         if let page = fresh(url, expecting: markers) { return page }
+        if !markers.isEmpty, let missed = misses[url],
+           Date().timeIntervalSince(missed) < Self.lifetime {
+            throw PageError.empty
+        }
         // One page at a time: the view carries one load, so a second request
         // waits for the first rather than replacing the page under it.
         await acquire()
@@ -2219,11 +2631,14 @@ final class PageBrowser: NSObject, WKNavigationDelegate {
             html = try await load(url)
             carried = markers.contains { html.contains($0) }
         }
-        // A page that carried none of the markers is not kept: the next read
-        // asks for the page again rather than being handed the same answer.
+        // A page that carried none of the markers is not kept as the page, and
+        // the refusal is remembered so the next read is not made to wait for it.
         if carried {
             if pages.count >= Self.limit { pages.removeAll(keepingCapacity: true) }
             pages[url] = (html, .now)
+            misses[url] = nil
+        } else if !markers.isEmpty {
+            misses[url] = .now
         }
         return html
     }
@@ -2241,7 +2656,7 @@ final class PageBrowser: NSObject, WKNavigationDelegate {
         // wait ends and the read behind this one answers instead. The wait is
         // cancelled once the page arrives, so it never ends the next one.
         let timeout = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(30))
+            try? await Task.sleep(for: .seconds(Self.timeout))
             guard !Task.isCancelled else { return }
             finish(PageError.timeout)
         }

@@ -50,9 +50,10 @@ its own.
 | Source | Used for |
 | --- | --- |
 | MyAnimeList | OAuth sign-in, private lists and list edits, the reader's own statistics and friends' public lists for the feed |
-| MyAnimeList pages | Statistics, friends and favorites, loaded by a web view's engine from the profile, friends and favorites pages |
+| Jikan v4 mirror | Profiles read as data: friends, lists, statistics (counted from the lists when the statistics route does not hold the profile) and favorites, before any page is asked |
+| MyAnimeList pages | The statistics and favorites fallback behind the mirror, loaded by a web view's engine from the profile and favorites pages |
 | Tenrai | Preferred catalog source for search, rankings, details, reviews and stacks |
-| Jikan Edge | Catalog fallback, and the public profile reads behind MyAnimeList's pages |
+| Jikan Edge | Catalog fallback, a friend's list rows for the feed's dates, and the friends list behind the mirror |
 | AniList | Settings → AniList: sign-in and a read-only view of the account's lists |
 | Device storage | Keychain tokens, list and feed snapshots, cached images and responses, preferences |
 

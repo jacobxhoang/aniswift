@@ -50,8 +50,14 @@ final class Store {
         !feedPageStalled && (checkedFriends < friends.count || !historyCursors.isEmpty)
     }
 
-    private var profiles = ProfileCache.read()
+    private var profiles: [String: ProfileSnapshot] = [:]
     private var profileRequests: [String: Task<ProfileFetchOutcome, Never>] = [:]
+    /// When a profile's favorites last failed to load, so a read that failed is
+    /// not asked for again on every open: the favorites page is the slow one to
+    /// reach, and the page draws its totals at once when the shelves are left
+    /// for the next try.
+    private var favoritesFailedAt: [String: Date] = [:]
+    private static let favoritesRetry: TimeInterval = 5 * 60
     private var publicBackoff: [String: PublicBackoff] = [:]
     private var publicRetryTasks: [String: Task<Void, Never>] = [:]
     private static let feedBackoffKey = "feed"
@@ -117,7 +123,7 @@ final class Store {
         // is answered from what is kept, so the Profile no longer goes quiet for
         // fifteen minutes after its last read.
         let needsStats = refresh || cached.stats?.isFresh != true || cached.stats?.value.hasDetailedStatistics != true
-        let needsFavorites = refresh || cached.favorites?.isFresh != true
+        let needsFavorites = refresh || (cached.favorites?.isFresh != true && !favoritesCooling(key))
         guard needsStats || needsFavorites else { return true }
 
         if userInitiated {
@@ -190,11 +196,13 @@ final class Store {
             updated.favoritePeople = CachedProfileValue(value: fetch.people, savedAt: .now)
             stale = stale || fetch.freshness.isStale
             providerFetchedAt = fetch.freshness.fetchedAt ?? providerFetchedAt
+            favoritesFailedAt[name.lowercased()] = nil
             wrote = true
         case .success(.none):
             break
         case .failure(let error):
             favoritesFailed = true
+            favoritesFailedAt[name.lowercased()] = .now
             failure = failureMessage(error)
         }
 
@@ -325,6 +333,12 @@ final class Store {
         plainMessage(error, fallback: "Some public profile details are unavailable.")
     }
 
+    /// Whether a profile's favorites failed too recently to be asked for again.
+    private func favoritesCooling(_ key: String) -> Bool {
+        guard let failedAt = favoritesFailedAt[key] else { return false }
+        return Date().timeIntervalSince(failedAt) < Self.favoritesRetry
+    }
+
     private func canAttemptPublicRefresh(_ key: String) -> Bool {
         guard let next = publicBackoff[key]?.nextAttempt else { return true }
         // Let a scheduled retry run even if its sleep wakes a moment early.
@@ -383,12 +397,24 @@ final class Store {
         entries = cache.lists.mapValues { Self.index($0.items) }
     }
 
-    func restore(cache: ListCache? = ListCache.read()) async {
+    func restore(cache: ListCache? = nil) async {
         guard api.hasSession else { checking = false; return }
+        // The saved snapshots are read and decoded off the main actor: the list,
+        // the feed and the profiles are a few hundred KB of JSON together, and
+        // the first screen should not wait for their parse.
+        let saved: ListCache?
         if let cache {
-            restoreListSnapshot(cache)
-            organization = readOrganization(for: cache.account)
-            restoreFriendFeed(for: cache.account)
+            saved = cache
+        } else {
+            saved = await Task.detached { ListCache.read() }.value
+        }
+        if profiles.isEmpty {
+            profiles = await Task.detached { ProfileCache.read() }.value
+        }
+        if let saved {
+            restoreListSnapshot(saved)
+            organization = readOrganization(for: saved.account)
+            restoreFriendFeed(for: saved.account, cache: await Self.readFriendFeed())
             checking = false
             // The widgets read the file, not the app, so a saved list is written
             // out before any list is read again: a card added after a launch used
@@ -411,8 +437,11 @@ final class Store {
     }
 
     func connected(_ user: Account) async {
-        let cache = ListCache.read()
+        let cache = await Task.detached { ListCache.read() }.value
         setAccount(user)
+        if profiles.isEmpty {
+            profiles = await Task.detached { ProfileCache.read() }.value
+        }
         if let cache, cache.account.id == user.id, savedLists.isEmpty {
             savedLists = cache.lists
             entries = cache.lists.mapValues { Self.index($0.items) }
@@ -447,6 +476,7 @@ final class Store {
             loadingFriends = false
             friendMessage = nil
             profileStatuses = [:]
+            favoritesFailedAt = [:]
             feedStatus = PublicDataStatus()
             feedPageStalled = false
             publicBackoff = [:]
@@ -462,8 +492,15 @@ final class Store {
         account = user
     }
 
-    private func restoreFriendFeed(for user: Account) {
-        guard let cache = FriendFeedCache.read() else { return }
+    /// The saved friends feed, read off the main actor: the snapshot carries
+    /// the friends and their activity rows, the largest JSON the app reads back
+    /// at launch.
+    nonisolated private static func readFriendFeed() async -> FriendFeedCache? {
+        await Task.detached { FriendFeedCache.read() }.value
+    }
+
+    private func restoreFriendFeed(for user: Account, cache: FriendFeedCache? = nil) {
+        guard let cache = cache ?? FriendFeedCache.read() else { return }
         guard cache.accountID == user.id else {
             FriendFeedCache.remove()
             return
@@ -1157,9 +1194,10 @@ final class Store {
     }
 
     private func friendList(_ user: Account, refresh: Bool) async throws -> (friends: [Friend], freshness: CatalogFreshness) {
-        // The friends page is read first, so a friend added on MyAnimeList is
-        // drawn without waiting for a copy; Jikan Edge stays behind it for a
-        // page the request cannot reach.
+        // Friends are read live first — the Jikan v4 mirror asks MyAnimeList's
+        // friends page, and the page itself stands behind it — so a friend
+        // added on MyAnimeList is drawn without waiting for a copy; Jikan Edge
+        // stays behind both for a page the request cannot reach.
         if let scraped = try? await api.profileFriends(for: user.name) {
             return (unique(scraped.filter { $0.id != user.name.lowercased() }), CatalogFreshness())
         }
@@ -1175,7 +1213,13 @@ final class Store {
     }
 
     func publicUpdates(_ friend: Friend, refresh: Bool = false) async throws -> [FriendUpdate] {
-        try await api.friendUpdates(friend, refresh: refresh).updates
+        // The provider's updates answer first; a provider with nothing to give
+        // leaves the friend's own lists to name their recent changes, read from
+        // MyAnimeList's API and the Jikan v4 mirror behind it.
+        if let rows = try? await api.friendUpdates(friend, refresh: refresh).updates, !rows.isEmpty {
+            return rows
+        }
+        return try await api.friendActivity(friend, refresh: refresh).updates
     }
 
     /// Activity already cached by the friends feed, used when a friend profile
@@ -1191,10 +1235,14 @@ final class Store {
         try await publicUpdates(friend).first { $0.title.id == title.id }
     }
 
-    /// A friend's own friends, read from their public profile. Jikan Edge answers
-    /// this for any public account, so a friend's page lists them the way the
-    /// signed-in account's page does.
+    /// A friend's own friends, read from their public profile. The Jikan v4
+    /// mirror answers the friends list for any public account, so a friend's
+    /// page lists them the way the signed-in account's page does; Jikan Edge
+    /// answers the same route behind it.
     func friends(of friend: Friend) async throws -> [Friend] {
+        if let listed = try? await api.profileFriends(for: friend.name) {
+            return unique(listed.filter { $0.id != friend.id })
+        }
         let response = try await api.catalog("users/\(friend.name)/friends", [], refresh: false)
         guard let entries: [Fields] = response.read("data") else {
             throw APIError(status: 0, message: "Could not load friends.")
