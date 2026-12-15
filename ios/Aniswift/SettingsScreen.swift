@@ -885,7 +885,7 @@ private struct CacheRow: View {
             Task { @MainActor in
                 refreshSize()
                 clearing = false
-                Haptics.success()
+                store.succeeded()
             }
         }
     }
@@ -894,6 +894,7 @@ private struct CacheRow: View {
 /// The searches the app keeps for its search fields, dropped on request. Only
 /// those go: the cache, the session, the lists and every setting stay.
 private struct SearchHistoryRow: View {
+    @Environment(Store.self) private var store
     @State private var count = SearchRecents.values().count
     @State private var confirming = false
 
@@ -919,7 +920,7 @@ private struct SearchHistoryRow: View {
             Button("Clear Search History", role: .destructive) {
                 SearchRecents.clear()
                 count = 0
-                Haptics.success()
+                store.succeeded()
             }
             Button("Cancel", role: .cancel) {}
         } message: {

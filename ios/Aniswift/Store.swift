@@ -52,6 +52,15 @@ final class Store {
 
     private var profiles: [String: ProfileSnapshot] = [:]
     private var profileRequests: [String: Task<ProfileFetchOutcome, Never>] = [:]
+    /// Bumped when something the app finished should answer with a haptic: a
+    /// save that landed, a request that failed. The root attaches
+    /// `.sensoryFeedback` to these, the one mechanism the app uses for touch
+    /// feedback, so no view reaches for a UIKit generator of its own.
+    private(set) var successSignal = 0
+    private(set) var failureSignal = 0
+
+    func succeeded() { successSignal += 1 }
+    func failed() { failureSignal += 1 }
     /// When a profile's favorites last failed to load, so a read that failed is
     /// not asked for again on every open: the favorites page is the slow one to
     /// reach, and the page draws its totals at once when the shelves are left
@@ -548,7 +557,7 @@ final class Store {
     }
 
     func handle(_ error: Error) {
-        Haptics.error()
+        failed()
         if (error as? APIError)?.status == 401 { disconnect() }
         message = plainMessage(error, fallback: "Could not finish that request.")
     }

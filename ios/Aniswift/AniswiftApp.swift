@@ -64,6 +64,8 @@ struct AniswiftApp: App {    @State private var store = Store()
             rootTabs
                 .onChange(of: tab) { _, value in lastTab = value }
                 .sensoryFeedback(.selection, trigger: tab)
+                .sensoryFeedback(.success, trigger: store.successSignal)
+                .sensoryFeedback(.error, trigger: store.failureSignal)
                 .tint(accentColor)
                 .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
                 .environment(
@@ -386,20 +388,6 @@ private struct LockScreen: View {
             guard !Task.isCancelled else { return }
             message = "Aniswift is locked. Unlock to read your lists."
         }
-    }
-}
-
-/// Tactile feedback for the moments a screen finishes something: a save that
-/// reached MyAnimeList, a request that failed. State-driven feedback (pickers,
-/// toggles, steppers) uses `.sensoryFeedback` at the control instead.
-@MainActor
-enum Haptics {
-    static func success() {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-    }
-
-    static func error() {
-        UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
 }
 
@@ -783,19 +771,6 @@ extension View {
         modifier(LedgerControlGlass(capsule: capsule))
     }
 
-    /// Cards of one material that should read as one surface rather than two
-    /// edges meeting. On iOS 26 the system's own container holds them, which is
-    /// what lets neighbouring glass blend; below it the stack is drawn as it is,
-    /// since a material has nothing to blend.
-    @ViewBuilder
-    func ledgerGlassGroup(spacing: CGFloat = LedgerLayout.gap) -> some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) { self }
-        } else {
-            self
-        }
-    }
-
     /// A switch keeps the platform's own track colour whatever the accent is.
     /// A switch is drawn as one track with a white knob, so the White accent
     /// under a white knob left a blank capsule with no shape to read, and any
@@ -833,8 +808,9 @@ struct LedgerControlGlass: ViewModifier {
 
 extension View {
 /// Every panel in the app shares one radius and one surface, so a card, a sort
-/// group and a notice line up instead of meeting at 12, 14 and 16. On iOS 26
-/// the panel itself is glass; earlier systems keep the shape in a material.
+/// group and a notice line up instead of meeting at 12, 14 and 16. The fill is
+/// flat on every system: the glass backdrop lightened every panel to a grey the
+/// page never asked for.
 func ledgerPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
     // A flat card rather than glass: the glass's own backdrop lightened every
     // panel to a grey the page never asked for, and one fill keeps a card the
@@ -862,17 +838,13 @@ func ledgerFlatPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
         }
 }
 
-/// The Profile's two hero cards: the system's own glass on iOS 26, and the
-/// system's grouped content colour below it — no stroke or material of ours on
-/// top. A card that draws its own edge reads as a shape an app painted beside a
-/// system one. The glass carries one tint, and only to lift it off the canvas:
-/// untinted, glass over the black page is as dark as the page itself.
+/// The Profile's two hero cards: a flat fill a shade below the page's ordinary
+/// panels, with the same hairline and continuous corners as every other card.
+/// Liquid Glass read as a light grey over the black page, while these two cards
+/// are the page's subject and are meant to sit darker than the surface under
+/// them.
 @ViewBuilder
 func ledgerHeroPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
-    // A flat card, one shade below the page's ordinary panels, rather than
-    // glass: the Liquid Glass backdrop read as a light grey over the black
-    // page, while these two cards are the page's subject and are meant to sit
-    // darker than the surface under them.
     background(Palette.heroTint, in: .rect(cornerRadius: radius))
         .overlay {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -1248,6 +1220,9 @@ struct Rail: View {
 struct TitleRow: View {
     let title: Title
     let note: String
+    /// The rating a person gave the title, drawn under its status the way the
+    /// reader's own list draws theirs.
+    var score: Int? = nil
     /// A row's thumbnail follows Dynamic Type with its labels.
     @ScaledMetric(relativeTo: .subheadline) private var posterWidth: CGFloat = 40
 
@@ -1264,6 +1239,17 @@ struct TitleRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(.subheadline.weight(.semibold))
                 if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
+                if let score, score > 0 {
+                    HStack(spacing: 4) {
+                        Image(systemName: "star.fill").font(.caption)
+                            .accessibilityHidden(true)
+                        Text(score.formatted()).monospacedDigit()
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Rated \(score) out of ten")
+                }
             }
         }
     }
@@ -1323,44 +1309,40 @@ struct AccountScreen: View {
                     let profile = store.profile(for: account.name)
                     let status = store.profileStatus(for: account.name)
                     let hasSavedProfile = profile.stats != nil || profile.favorites != nil
-                    // The identity card and the statistics panel are the page's
-                    // subject, so they sit in one glass group: on iOS 26 the
-                    // system's container is what lets two neighbouring glass
-                    // shapes read as one surface instead of stacking two edges
-                    // against each other. The two sit a glass group's own spacing
-                    // apart, which is what lets their edges blend; the section gap
-                    // kept them far enough to read as two cards again.
+                    let showsSkeleton =
+                        !hasSavedProfile && !profileUnavailable && status?.isShowingSavedData != true
                     VStack(alignment: .leading, spacing: LedgerLayout.gap) {
-                        // The page's own title already says whose profile this is,
-                        // so the card opens on the numbers instead of saying the
-                        // name a second time in a smaller size.
-                        ProfileStatsHeader(
-                            image: account.image, stats: profile.stats?.value,
-                            loadedAnime: store.lists[.anime, default: []].count,
-                            loadedManga: store.lists[.manga, default: []].count,
-                            showsDays: preferences.shows(ProfileSection.days))
-                        if let status, status.isShowingSavedData, hasSavedProfile {
-                            SavedDataNote(savedAt: status.savedAt, message: status.failure, isBusy: loadingProfile) {
-                                await loadProfile(refresh: true)
+                        if showsSkeleton {
+                            ProfileSkeleton(showsName: false)
+                        } else {
+                            // The page's own title already says whose profile this is,
+                            // so the card opens on the numbers instead of saying the
+                            // name a second time in a smaller size.
+                            ProfileStatsHeader(
+                                image: account.image, stats: profile.stats?.value,
+                                loadedAnime: store.lists[.anime, default: []].count,
+                                loadedManga: store.lists[.manga, default: []].count,
+                                showsDays: preferences.shows(ProfileSection.days))
+                            if let status, status.isShowingSavedData, hasSavedProfile {
+                                SavedDataNote(savedAt: status.savedAt, message: status.failure, isBusy: loadingProfile) {
+                                    await loadProfile(refresh: true)
+                                }
+                                .padding(.horizontal, LedgerLayout.inset)
+                            } else if profileUnavailable && !loadingProfile {
+                                LedgerProblem(message: "Your public profile could not be loaded.", retryLabel: "Try again") {
+                                    await loadProfile(refresh: true)
+                                }
+                                .padding(.horizontal, LedgerLayout.inset)
                             }
-                            .padding(.horizontal, LedgerLayout.inset)
-                        } else if loadingProfile && !hasSavedProfile {
-                            ProgressView("Loading public profile").padding(.horizontal, LedgerLayout.inset)
-                        } else if profileUnavailable && !loadingProfile {
-                            LedgerProblem(message: "Your public profile could not be loaded.", retryLabel: "Try again") {
-                                await loadProfile(refresh: true)
-                            }
-                            .padding(.horizontal, LedgerLayout.inset)
+                            // The numbers come before the social shelf: what the
+                            // account has watched is the page's subject, and the
+                            // friends rail is a door to somewhere else.
+                            ProfileStatistics(
+                                stats: profile.stats?.value,
+                                showsAnime: preferences.shows(ProfileSection.animeStatistics),
+                                showsManga: preferences.shows(ProfileSection.mangaStatistics))
                         }
-                        // The numbers come before the social shelf: what the
-                        // account has watched is the page's subject, and the
-                        // friends rail is a door to somewhere else.
-                        ProfileStatistics(
-                            stats: profile.stats?.value,
-                            showsAnime: preferences.shows(ProfileSection.animeStatistics),
-                            showsManga: preferences.shows(ProfileSection.mangaStatistics))
                     }
-                    .ledgerGlassGroup()
                     if preferences.shows(ProfileSection.friends) { friendsShelf }
                     customListsLink
                     ForEach(Kind.allCases) { kind in
@@ -1600,29 +1582,31 @@ struct FriendProfileScreen: View {
                 let profile = store.profile(for: friend.name)
                 let status = store.profileStatus(for: friend.name)
                 let hasSavedProfile = profile.stats != nil || profile.favorites != nil
-                ProfileStatsHeader(image: friend.avatar, stats: profile.stats?.value, name: friend.name)
-                if let status, status.isShowingSavedData, hasSavedProfile {
-                    SavedDataNote(savedAt: status.savedAt, message: status.failure, isBusy: loading) {
-                        await load(refresh: true)
-                    }
-                    .padding(.horizontal, LedgerLayout.inset)
-                } else if loading && !hasSavedProfile {
-                    ProgressView("Loading profile").padding(.horizontal, LedgerLayout.inset)
-                }
-                let listKinds = Kind.allCases.filter { profile.stats?.value.isListEmpty(for: $0) != true }
-                if !listKinds.isEmpty {
-                    HStack(spacing: 12) {
-                        ForEach(listKinds) { kind in
-                            NavigationLink(value: FriendMediaRoute(friend: friend, kind: kind)) {
-                                Label("\(kind.label) List", systemImage: kind == .anime ? "film" : "books.vertical")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .ledgerGlassButton()
+                if loading, !hasSavedProfile {
+                    ProfileSkeleton(spacing: LedgerLayout.sectionGap)
+                } else {
+                    ProfileStatsHeader(image: friend.avatar, stats: profile.stats?.value, name: friend.name)
+                    if let status, status.isShowingSavedData, hasSavedProfile {
+                        SavedDataNote(savedAt: status.savedAt, message: status.failure, isBusy: loading) {
+                            await load(refresh: true)
                         }
+                        .padding(.horizontal, LedgerLayout.inset)
                     }
-                    .padding(.horizontal, LedgerLayout.inset)
+                    let listKinds = Kind.allCases.filter { profile.stats?.value.isListEmpty(for: $0) != true }
+                    if !listKinds.isEmpty {
+                        HStack(spacing: 12) {
+                            ForEach(listKinds) { kind in
+                                NavigationLink(value: FriendMediaRoute(friend: friend, kind: kind)) {
+                                    Label("\(kind.label) List", systemImage: kind == .anime ? "film" : "books.vertical")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .ledgerGlassButton()
+                            }
+                        }
+                        .padding(.horizontal, LedgerLayout.inset)
+                    }
+                    ProfileStatistics(stats: profile.stats?.value)
                 }
-                ProfileStatistics(stats: profile.stats?.value)
                 friendsSection
                 recentUpdates
                 ForEach(Kind.allCases) { kind in
@@ -1801,6 +1785,7 @@ private struct FriendMediaListScreen: View {
     @State private var isPrivate = false
 
     @State private var collapsed: Set<String>
+    @State private var query = ""
     private let unknownStatus = "other"
     /// Pages asked for in one batch, so a long list arrives in a few requests
     /// instead of one per scroll to its last row.
@@ -1816,6 +1801,10 @@ private struct FriendMediaListScreen: View {
         List {
             if !entries.isEmpty {
                 statusGroups
+                // The note waits for the last page: a search that matches
+                // nothing in a list still being read would be a lie for the
+                // moment the next page holds the match.
+                if noSearchMatches, nextPage == nil { noMatches }
             }
 
             if let errorMessage {
@@ -1858,6 +1847,8 @@ private struct FriendMediaListScreen: View {
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle("\(friend.name)’s \(kind.label) List")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+        .scrollDismissesKeyboard(.interactively)
         .task { await load() }
         .refreshable { await load(refresh: true) }
     }
@@ -1865,29 +1856,73 @@ private struct FriendMediaListScreen: View {
     private var statusGroups: some View {
         let groups = Dictionary(grouping: entries, by: groupKey)
         let statuses = groups[unknownStatus] == nil ? kind.statuses : kind.statuses + [unknownStatus]
+        let searching = !searchTerm.isEmpty
         return ForEach(statuses, id: \.self) { status in
-            let group = groups[status, default: []]
-            let expanded = !collapsed.contains(status)
-            ListStatusHeader(
-                title: statusLabel(status), count: group.count,
-                expanded: expanded, partial: nextPage != nil
-            ) {
-                if expanded { collapsed.insert(status) } else { collapsed.remove(status) }
-            }
-            .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+            let group = (groups[status] ?? []).filter { matchesSearch($0.title) }
+            if !searching || !group.isEmpty {
+                // A search opens every group: a match under a shut heading is a
+                // match the reader cannot see.
+                let expanded = searching || !collapsed.contains(status)
+                ListStatusHeader(
+                    title: statusLabel(status), count: group.count,
+                    expanded: expanded, partial: nextPage != nil && !searching,
+                    isInteractive: !searching
+                ) {
+                    if expanded { collapsed.insert(status) } else { collapsed.remove(status) }
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
 
-            if expanded {
-                ForEach(group) { entry in entryRow(entry) }
+                if expanded {
+                    ForEach(group) { entry in entryRow(entry) }
+                }
             }
         }
+    }
+
+    private var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var noSearchMatches: Bool {
+        !searchTerm.isEmpty && !entries.contains { matchesSearch($0.title) }
+    }
+
+    /// A search finds a row by any of the names it can be shown under — the one
+    /// the list carries, the romaji and Japanese names behind it and the English
+    /// name resolved for it — so a title matches whatever name is typed.
+    private func matchesSearch(_ title: Title) -> Bool {
+        let term = searchTerm
+        guard !term.isEmpty else { return true }
+        let named = store.named(title)
+        return title.name.localizedCaseInsensitiveContains(term)
+            || title.original.localizedCaseInsensitiveContains(term)
+            || (title.japaneseName?.localizedCaseInsensitiveContains(term) ?? false)
+            || named.name.localizedCaseInsensitiveContains(term)
+            || (named.englishName?.localizedCaseInsensitiveContains(term) ?? false)
+    }
+
+    /// A search that matches nothing says so, and offers the way back out.
+    private var noMatches: some View {
+        LedgerEmpty(
+            title: "No matches in this list",
+            symbol: "line.3.horizontal.decrease.circle",
+            message: "Nothing here matches the search."
+        ) {
+            Button("Clear Search") { query = "" }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderless)
+                .frame(minHeight: 44)
+                .accessibilityHint("Shows every title in this list again")
+        }
+        .padding(.vertical, 20)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     private func entryRow(_ entry: FriendUpdate) -> some View {
         let title = store.named(entry.title)
         return NavigationLink(value: title) {
-            TitleRow(title: title, note: detail(for: entry))
+            TitleRow(title: title, note: detail(for: entry), score: entry.score)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 3)
                 .contentShape(Rectangle())
@@ -1903,6 +1938,8 @@ private struct FriendMediaListScreen: View {
         return kind.statuses.contains(key) ? key : unknownStatus
     }
 
+    /// What a friend's list row says under its name: the status and how far in
+    /// they are. The score they gave it is drawn as its own line under that.
     private func detail(for entry: FriendUpdate) -> String {
         var details: [String] = []
         if let status = entry.status { details.append(statusLabel(status)) }
@@ -1910,7 +1947,6 @@ private struct FriendMediaListScreen: View {
             let count = entry.total.flatMap { $0 > 0 ? "\(progress) / \($0)" : nil } ?? progress.formatted()
             details.append("\(count) \(kind.unit.lowercased())")
         }
-        if let score = entry.score, score > 0 { details.append("\(score)/10") }
         return details.joined(separator: " · ")
     }
 
@@ -1959,6 +1995,86 @@ private struct FriendMediaListScreen: View {
             page = next
             guard !Task.isCancelled else { return }
         }
+    }
+}
+
+/// The Profile before its first totals land: the identity card and the
+/// statistics panel it will draw, held as quiet blocks. A first load paints the
+/// page's shape instead of a spinner the real cards then push away.
+private struct ProfileSkeleton: View {
+    /// Whether the card names the person inside it, as a friend's does, or
+    /// leaves the name to the page's title, as the reader's own does.
+    var showsName = true
+    /// The space the two cards sit apart on the page that draws them.
+    var spacing: CGFloat = LedgerLayout.gap
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: spacing) {
+            hero
+            statistics
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading profile")
+    }
+
+    private var hero: some View {
+        HStack(alignment: .center, spacing: 18) {
+            SkeletonBlock(height: 84, width: 84, radius: 42)
+            VStack(alignment: .leading, spacing: 12) {
+                if showsName { SkeletonBlock(height: 20, width: 150) }
+                SkeletonBlock(height: 16, width: 190)
+                Rectangle()
+                    .fill(Palette.hairline)
+                    .frame(height: 1)
+                HStack(alignment: .top, spacing: 12) {
+                    metric
+                    metric
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ledgerHeroPanel()
+        .padding(.horizontal, LedgerLayout.inset)
+    }
+
+    private var statistics: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 8) {
+                SkeletonBlock(height: 18, width: 96)
+                Spacer(minLength: 8)
+                SkeletonBlock(height: 14, width: 110)
+            }
+            SkeletonBlock(height: 32, radius: 8)
+            HStack(alignment: .top, spacing: 12) {
+                metric
+                metric
+                metric
+            }
+            SkeletonBlock(height: 8, radius: 4)
+            VStack(spacing: 12) {
+                ForEach(0..<5, id: \.self) { _ in
+                    HStack {
+                        SkeletonBlock(height: 12, width: 82)
+                        Spacer(minLength: 8)
+                        SkeletonBlock(height: 12, width: 34)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ledgerHeroPanel()
+        .padding(.horizontal, LedgerLayout.inset)
+    }
+
+    private var metric: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SkeletonBlock(height: 10, width: 74)
+            SkeletonBlock(height: 22, width: 56)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

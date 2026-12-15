@@ -759,7 +759,7 @@ struct ListsScreen: View {
         guard let undo, undo.accountID == store.account?.id else { return }
         update(undo.entry, change: undo.restore) {
             if self.undo?.id == undo.id { self.undo = nil }
-            Haptics.success()
+            store.succeeded()
         }
     }
 }

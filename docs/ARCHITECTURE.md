@@ -350,7 +350,7 @@ Concurrency patterns:
 | Character | biography, whose `[Spoiler]` part stays behind **Show spoiler** until tapped (the markers are never drawn), member favorites, Japanese-preferred voice actors (each opening their own page), anime/manga appearances | — |
 | Voice actor or mangaka (`PersonScreen`) | `people/{id}/full`: portrait, alternate names, birthday, member favorites, biography, voiced roles (main parts first, 12 then all) and anime/manga staff credits (8 then all); a role opens its character, a credit opens its title through `PreferredTitle`; both lists take their English titles from one batched `titleNames` request per kind, so a role row no longer reads the payload's romaji name. Opened from a character's voice actors and from the authors a manga's header lists | — |
 | Friend profile | stats header, list buttons only for non-empty lists, recent updates, favorites, pull-to-refresh, and the friend's own friends as round portraits that open their profiles (`users/{name}/friends`) | — |
-| Friend's anime or manga list | `users/{name}/{kind}list` read to its end in batches of four 100-row pages, grouped by status (completed/on-hold/dropped collapsed), the loaded count against `meta.pagination.total` while it reads, a retry for the page that failed | — |
+| Friend's anime or manga list | `users/{name}/{kind}list` read to its end in batches of four 100-row pages, grouped by status (completed/on-hold/dropped collapsed), the loaded count against `meta.pagination.total` while it reads, a retry for the page that failed, the friend's score drawn with a star under the status and progress, and a search over the loaded titles by any of the names they carry (every group opens itself while it searches) | — |
 | Settings | `@AppStorage` preferences, cache sizes, version and service credits; the AniList session and its read-only lists | accent, language, link handling, score prompt, launch screen, tab bar, the five launch-section switches, the Face ID lock and its timer, 34 detail toggles, 8 profile toggles, the AniList sign-in, cache and search-history clearing |
 | Home Screen widgets | the App Group snapshot the app writes: the three most recently updated rows of each kind and the account's totals, the posters the provider fetches while it builds the timeline, and the next episode AniList publishes for each anime row, drawn as "Episode 7 airs in 3 days" in green once caught up and amber while behind; **Last Updated Anime** and **Last Updated Manga** as medium cards drawing the newest row, **Next Episode** as its own widget with one row small, that row with a bigger picture medium and three rows large, and **Profile Statistics** with two totals small and four medium | one episode or chapter from a row's **+1**, straight to MyAnimeList, with the shared snapshot moved in step |
 
@@ -358,7 +358,8 @@ Design system: black canvas, forced dark scheme, shared `LedgerLayout` metrics, 
 every rail, one `LedgerViewAll` link across shelves, a configurable
 tint (White default; eight other accent choices), Liquid Glass on iOS 26 with material/bordered fallbacks,
 `ViewThatFits` and adaptive grids for accessibility sizes, an empty state as the system's `ContentUnavailableView` through `LedgerEmpty`,
-`.sensoryFeedback` on controls plus success/error haptics, `SkeletonBlock` first-load placeholders on title pages,
+`.sensoryFeedback` on controls plus the root's success and error feedback (driven by `Store.successSignal` and
+`failureSignal`), `SkeletonBlock` first-load placeholders on title pages,
 lists, Discover and the feed, `plainMessage` for every failure sentence, VoiceOver labels and hints throughout,
 and an in-app `SFSafariViewController` whose controls use the selected accent.
 
@@ -405,8 +406,8 @@ own profile leaves the name out because the page's title already carries it whil
 the page; the two durations share a line under a hairline, each taking half of it, so the card reads as one small
 table. Its statistics are one panel for both kinds, chosen between with the system's own segmented picker rather
 than a switch drawn by hand, its bar drawn in the accent at five strengths instead of the system's status hues, its
-counts separated by hairlines, and its shut row still naming the titles and the mean score. The card and the panel
-sit in one glass group on iOS 26, so the two meet as surfaces of one material. A title page's header draws a number
+counts separated by hairlines, and its shut row still naming the titles and the mean score. The card and the panel are
+flat fills, one shade below the page's ordinary cards. A title page's header draws a number
 only
 where it has a value, never an em dash under the label; its figures, studios and original title sit under the name
 as one quiet band of small type, so the poster and the name are the opening and the status, progress and score

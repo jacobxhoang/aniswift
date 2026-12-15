@@ -382,7 +382,7 @@ struct TitleScreen: View {
             defer { changingList = false }
             do {
                 try await store.change(item, change)
-                Haptics.success()
+                store.succeeded()
                 if completedWithoutScore, asksForScore { editor = .score }
             } catch { store.handle(error) }
         }
@@ -2605,7 +2605,7 @@ struct ListEditor: View {
                 if shouldOrganize {
                     store.organize(title, lists: selectedLists, adding: newLists, hidden: hidden, accountID: accountID)
                 }
-                Haptics.success()
+                store.succeeded()
                 saved = true
                 if asksNow {
                     askingForScore = true
@@ -2613,7 +2613,7 @@ struct ListEditor: View {
                 }
                 dismiss()
             } catch {
-                if (error as? APIError)?.status == 401 { store.handle(error) } else { Haptics.error() }
+                if (error as? APIError)?.status == 401 { store.handle(error) } else { store.failed() }
                 self.error = plainMessage(error, fallback: "Could not save this entry.")
             }
         }
