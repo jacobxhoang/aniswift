@@ -62,7 +62,8 @@ takes a checkmark as well as a fill.
 System text styles only, never a fixed point size. Names are `.headline`, `.subheadline` or `.body`;
 captions are `.caption`; a figure is `monospacedDigit()`. An uppercase label over a value uses `.caption2` or
 `.footnote` with `.medium` or `.semibold`. Numbers go through `Double.ledgerDecimal(_:)`, so a mean score
-reads "8.40" on every locale, and a header draws a figure only where it has one — never an em dash.
+reads "8.40" on every locale. A panel draws a figure only where it has one; the Profile header keeps an
+em dash where a total is unknown, as the one place a dash stands for a figure.
 
 A title page's opening is two things: the poster and the name. Its figures, its studios or authors and the
 original title sit under them as one band of small type (`.subheadline` figures, `.footnote` credits, the name
@@ -120,7 +121,8 @@ Filters). A signed-out tab is a different thing and always wears the panel.
 
 - A press is a small scale and a dim with no layout shift, and none of it under Reduce Motion.
 - A swipe on a list row adds an episode or removes the entry; both answer a six-second **Undo** bar that
-  names the row and the value it now holds. A removal is never a question.
+  names the row and the value it now holds, so a list row's removal is never a question. A removal from a
+  title page or its editor asks first, because it cannot be undone there.
 - A long press on a poster opens its quick actions over the poster itself.
 - Destructive confirmations are reserved for what cannot be undone; a removed entry can.
 - Haptics: `.sensoryFeedback` on a control whose state changed, and the root's `.sensoryFeedback(.success/.error)`
@@ -130,8 +132,8 @@ Filters). A signed-out tab is a different thing and always wears the panel.
   Discover, the Feed and the Profile's two cards, and a spinner is kept for a page that already has its rows.
 - A switch is the platform's own: its track keeps the system green whatever the accent is, because the accent
   colours the app's controls and a white track under a white knob reads as a blank capsule.
-- A page that reads itself again says so with `LedgerLoadBar` at its top edge, and the bar is hidden under Reduce
-  Motion.
+- A page that reads itself again shows the system's own pull-to-refresh spinner; a list's first load draws
+  its skeleton rather than a bar of the app's own.
 - Motion is short and purposeful: `.snappy(duration: 0.22)` for a bar or a sheet, `.easeOut(0.12)` for a
   press, a 1-second pulse for a skeleton. Every one of them is skipped under Reduce Motion.
 - A failure never takes the screen: it arrives in the notice panel where the reader is and is announced.
@@ -156,5 +158,9 @@ sizes. Reduce Motion is honored at every transition, and the failure bar is post
 
 ## Open items
 
-- Keyboard accelerators: Command-1 to Command-5 choose a tab, Command-R refreshes a list or Discover, Command-E
-  opens a title page's editor, and Command-Shift-F a list's sort and filter sheet.
+- The palette's airing pair is written twice: the widget extension carries its own `AiringInk` with the
+  same shades, because the two targets share no module and a file cannot be added to both from here.
+- The widget's type is fixed, so at the largest accessibility sizes a card falls back to words alone.
+- A friend's profile or list that fails to load draws its dashes with no notice; the reader's own Profile
+  says why and offers Try again.
+- Eight empty states are drawn with `ContentUnavailableView` directly rather than through `LedgerEmpty`.

@@ -108,7 +108,7 @@
 - Rests on: `TitleScreen`'s title menu and its editor, which now both say "Remove from List", and the title and review menus, which both say "View on MAL"
 
 ## 2026-11-26 · A card says what happened, and opens what it draws
-- Decided by: the agent, from the improvement list in `.impeccable/evaluation-aniswift-improvements.md`
+- Decided by: the agent, from the improvement list, now carried in `.impeccable/evaluation-aniswift-current.md`
 - Why: a refused **+1** was answered at the next launch, hours later, which reads as a tap that missed; a tap on a card's own margin did nothing, the one dead target on the Home Screen; and the statistics card stopped at medium while the view already knew four totals
 - Rejected: taking the button off the card, which costs the surface its reason to exist; and a notification, which the app refuses
 - Rests on: `AniswiftWidgetEntry.refused`, `WidgetRoute`, the refusal line in `AniswiftWidgetRowView` and `AniswiftAiringRowView`, `AniswiftStatsView.largeLayout`, and `AniswiftApp.openWidgetLink` answering `list` and `profile`
