@@ -11,7 +11,7 @@ its own.
   and entry filters, search, pagination, swipe-to-update progress, swipe to
   remove, a full editor for scores, repeat counts, dates, notes and custom lists, and a way to start a rewatch of a
   completed title.
-- **Discover** — seasonal and ranked shelves, per-kind search, and genre, theme, studio and producer facets.
+- **Discover** — seasonal and ranked shelves, per-kind search, genre and theme pages, company pages for studios and producers, and the magazines and companies catalogues.
 - **Title pages** — summary, metadata, relations, characters, recommendations, trailer, theme songs, reviews,
   interest stacks, and friends’ list activity, plus the countdown to the next episode of an anime that is still
   on the air, taken from the schedule AniList publishes. A row of an airing anime carries the same line, in amber

@@ -285,6 +285,10 @@ extension View {
             .navigationDestination(for: CharacterReference.self) { CharacterScreen(character: $0) }
             .navigationDestination(for: PersonReference.self) { PersonScreen(person: $0) }
             .navigationDestination(for: CatalogFacet.self) { CatalogFacetScreen(facet: $0) }
+            .navigationDestination(for: CompanyRoute.self) { CompanyScreen(route: $0) }
+            .navigationDestination(for: MagazineRoute.self) { MagazineScreen(route: $0) }
+            .navigationDestination(for: CompaniesRoute.self) { _ in CompaniesScreen() }
+            .navigationDestination(for: MagazinesRoute.self) { _ in MagazinesScreen() }
             .navigationDestination(for: StackRoute.self) { StackScreen(stack: $0.stack) }
             .navigationDestination(for: TitleStacksRoute.self) { route in
                 TitleStacksScreen(

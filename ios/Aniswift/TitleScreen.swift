@@ -729,7 +729,7 @@ struct TitleScreen: View {
                         facetChips("Producers", shelves.producers)
                     }
                 } else if showsCreators {
-                    chips("Serialization", shelves.serializations)
+                    serializationChips(shelves.serializations)
                 }
             }
         }
@@ -764,13 +764,17 @@ struct TitleScreen: View {
             .modifier(LedgerControlGlass(capsule: true))
     }
 
+    /// The magazines a manga is serialized in, each drawn as a chip that opens
+    /// the magazine's own page: the catalog finds the magazine by the name the
+    /// payload carries.
     @ViewBuilder
-    private func chips(_ label: String, _ values: [String]) -> some View {
+    private func serializationChips(_ values: [String]) -> some View {
         if !values.isEmpty {
-            block(label) {
+            block("Serialization") {
                 FlowLayout {
                     ForEach(Array(Set(values)).sorted(), id: \.self) { value in
-                        chipLabel(value)
+                        NavigationLink(value: MagazineRoute(name: value)) { chipLabel(value) }
+                            .buttonStyle(.plain)
                     }
                 }
             }

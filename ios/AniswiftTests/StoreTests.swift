@@ -732,3 +732,47 @@ struct NewsTopicTests {
         #expect(NewsTime.date(from: "today", relativeTo: now) == nil)
     }
 }
+
+@Suite("Catalog companies and magazines")
+@MainActor
+struct CatalogCompanyTests {
+    @Test("A company page names the studio, its names, its favorites and its history")
+    func companyPage() throws {
+        let fields = try StubAPI.fields(
+            """
+            {"mal_id": 1, "url": "https://myanimelist.net/anime/producer/1/Studio_Pierrot",
+             "titles": [{"type": "Default", "title": "Studio Pierrot"},
+                        {"type": "Japanese", "title": "スタジオぴえろ"},
+                        {"type": "Synonym", "title": "Pierrot"}],
+             "images": {"jpg": {"image_url": "https://cdn.myanimelist.net/s/common/company_logos/x.jpg"}},
+             "favorites": 6667, "established": "1979-05-01T00:00:00+00:00",
+             "about": "Pierrot is a Japanese animation studio.", "count": 335,
+             "external": [{"name": "Official Site", "url": "https://pierrot.jp/"}]}
+            """)
+        let company = try #require(Company(fields))
+        #expect(company.id == 1)
+        #expect(company.name == "Studio Pierrot")
+        #expect(company.japaneseName == "スタジオぴえろ")
+        #expect(company.synonyms == ["Pierrot"])
+        #expect(company.image == URL(string: "https://cdn.myanimelist.net/s/common/company_logos/x.jpg"))
+        #expect(company.favorites == 6667)
+        #expect(company.established != nil)
+        #expect(company.count == 335)
+        #expect(company.external.first?.url == URL(string: "https://pierrot.jp/"))
+    }
+
+    @Test("A magazine names itself and how many manga it publishes")
+    func magazinePage() throws {
+        let fields = try StubAPI.fields(
+            """
+            {"mal_id": 83, "name": "Shounen Jump (Weekly)",
+             "url": "https://myanimelist.net/manga/magazine/83/Shounen_Jump_Weekly", "count": 829}
+            """)
+        let magazine = try #require(Magazine(fields))
+        #expect(magazine.id == 83)
+        #expect(magazine.name == "Shounen Jump (Weekly)")
+        #expect(magazine.count == 829)
+        let empty = try StubAPI.fields(#"{"mal_id": 0, "name": "None"}"#)
+        #expect(Magazine(empty) == nil)
+    }
+}

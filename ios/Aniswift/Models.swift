@@ -1184,3 +1184,101 @@ struct NewsArticle: Hashable {
 struct NewsArticleRoute: Hashable {
     let item: NewsItem
 }
+
+/// A company MyAnimeList credits with an anime — a studio, a producer or a
+/// licensor — as the catalog's producers answer for it: the logo on its page,
+/// the names it is known by, the favorites it holds, the date it was
+/// established, how many anime credit it and its history.
+struct Company: Identifiable, Hashable {
+    let id: Int
+    let name: String
+    let japaneseName: String?
+    let synonyms: [String]
+    let image: URL?
+    let favorites: Int
+    let established: Date?
+    let about: String?
+    let count: Int
+    let external: [CompanyLink]
+
+    init?(_ fields: Fields) {
+        guard let id: Int = fields.read("mal_id", "malId", "id"), id > 0 else { return nil }
+        let titles: [Fields] = fields.read("titles") ?? []
+        let defaultName = titles.first { $0.string("type")?.lowercased() == "default" }?
+            .string("title", "name")
+        guard let name = defaultName ?? fields.string("name") else { return nil }
+        self.id = id
+        self.name = name
+        let japanese = titles.first {
+            ["japanese", "native"].contains($0.string("type")?.lowercased() ?? "")
+        }
+        japaneseName = japanese?.string("title", "name")
+        synonyms = titles
+            .filter { $0.string("type")?.lowercased() == "synonym" }
+            .compactMap { $0.string("title", "name") }
+        let images: Fields? = fields.read("images")
+        let jpg: Fields? = images?.read("jpg")
+        image = publicURL(jpg?.string("image_url") ?? fields.string("imageUrl", "image"))
+        favorites = fields.read("favorites") ?? 0
+        let founded = activityDate(fields.string("established"))
+        established = founded == .distantPast ? nil : founded
+        about = fields.string("about", "biography")
+        count = fields.read("count") ?? 0
+        let links: [Fields] = fields.read("external") ?? []
+        external = links.compactMap(CompanyLink.init)
+    }
+}
+
+/// A link a company's page carries: its official site, a social account or an
+/// encyclopedia entry, as the catalog names it.
+struct CompanyLink: Identifiable, Hashable {
+    let name: String
+    let url: URL
+    var id: String { url.absoluteString }
+
+    init?(_ fields: Fields) {
+        guard let name = fields.string("name", "title"),
+            let url = fields.string("url").flatMap(URL.init(string:))
+        else { return nil }
+        self.name = name
+        self.url = url
+    }
+}
+
+/// A manga magazine MyAnimeList lists — "Shounen Jump (Weekly)" — as the
+/// catalog's magazines answer for it: the name it is published under and how
+/// many manga it holds. The titles themselves are read from the catalog.
+struct Magazine: Identifiable, Hashable {
+    let id: Int
+    let name: String
+    let count: Int
+
+    init?(_ fields: Fields) {
+        guard let id: Int = fields.read("mal_id", "malId", "id"), id > 0,
+            let name = fields.string("name")
+        else { return nil }
+        self.id = id
+        self.name = name
+        count = fields.read("count") ?? 0
+    }
+}
+
+/// A company's page, opened from a studio or producer chip on a title: by the
+/// name the chip carries, since the catalog finds the company by its name and
+/// the id a title's payload carries cannot be trusted to be the company's own.
+struct CompanyRoute: Hashable {
+    let name: String
+    let kind: Kind
+}
+
+/// A magazine's page, opened from a manga's serialization chip: by the name
+/// the chip carries, which the catalog finds among the magazines.
+struct MagazineRoute: Hashable {
+    let name: String
+}
+
+/// The catalogue of magazines, opened from the catalog browser.
+struct MagazinesRoute: Hashable {}
+
+/// The catalogue of companies, opened from the catalog browser.
+struct CompaniesRoute: Hashable {}

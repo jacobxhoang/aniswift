@@ -1290,12 +1290,13 @@ enum CatalogFacetSort: String, CaseIterable, Identifiable {
     }
 }
 
+/// A genre or theme a title is classified under, as its chip opens it: the
+/// catalog's own genre and theme index, with the chip the title page draws. A
+/// studio or producer is not one of these — its chip opens the company's page,
+/// which lists the anime the company is credited with as a company page does.
 struct CatalogFacet: Hashable, Identifiable {
     enum Category: String {
         case genre, theme, studio, producer
-
-        var usesGenreIndex: Bool { self == .genre || self == .theme }
-        var filter: String { usesGenreIndex ? "genres" : "producers" }
     }
 
     let name: String
@@ -1308,55 +1309,27 @@ struct CatalogFacet: Hashable, Identifiable {
     func page(_ page: Int, query: String, sort: CatalogFacetSort, api: any APIClient,
               refresh: Bool = false) async throws -> Page<Title> {
         let id: Int
-        if category.usesGenreIndex, let malID, malID > 0 {
+        if let malID, malID > 0 {
             id = malID
         } else {
-            // A studio is looked up by its name every time: the id a page carries
-            // can be the title's own, and the producer filter answers an id that
-            // is not a company with an empty list rather than an error, which read
-            // as "No titles found" on a studio that has dozens.
             id = try await resolveID(api: api)
         }
         var filters = [
-            URLQueryItem(name: category.filter, value: String(id)),
+            URLQueryItem(name: "genres", value: String(id)),
             URLQueryItem(name: "page", value: String(page))
         ] + sort.queryItems
-        if !category.usesGenreIndex && sort == .newest {
-            filters.append(URLQueryItem(name: "nulls", value: "first"))
-        }
         if !query.isEmpty { filters.append(URLQueryItem(name: "q", value: query)) }
-        let result = catalogPage(try await api.catalog(kind.rawValue, filters, refresh: refresh), kind: kind)
-        // A provider that cannot order a studio's titles answers with nothing at
-        // all, which read as "No titles found" on a page that has plenty: the
-        // page is asked once more in the provider's own order before it is
-        // reported empty.
-        if result.items.isEmpty, sort != .catalog, query.isEmpty {
-            let plain = catalogPage(
-                try await api.catalog(kind.rawValue, [
-                    URLQueryItem(name: category.filter, value: String(id)),
-                    URLQueryItem(name: "page", value: String(page))
-                ], refresh: refresh), kind: kind)
-            if !plain.items.isEmpty { return plain }
-        }
-        // An empty studio page is reported rather than drawn as an empty list: a
-        // company with dozens of titles that answers nothing is a request to fix,
-        // and the message names the id and the name it asked with.
-        guard !result.items.isEmpty || category.usesGenreIndex else {
-            throw APIError(
-                status: 0,
-                message: "The catalogue answered no titles for \(name) (producer \(id), page \(page)).")
-        }
-        return result
+        return catalogPage(try await api.catalog(kind.rawValue, filters, refresh: refresh), kind: kind)
     }
 
+    /// A genre the catalog indexes by name alone is found in its own list, the
+    /// one the kind names: the id it carries there is the filter it answers to.
     @MainActor
     private func resolveID(api: any APIClient) async throws -> Int {
-        let usesGenreIndex = category.usesGenreIndex
-        let path = usesGenreIndex ? "genres/\(kind.rawValue)" : "producers"
-        let query = usesGenreIndex
-            ? URLQueryItem(name: "filter", value: category == .theme ? "themes" : "genres")
-            : URLQueryItem(name: "q", value: name)
-        let response = try await api.catalog(path, [query], refresh: false)
+        let filter = category == .theme ? "themes" : "genres"
+        let response = try await api.catalog("genres/\(kind.rawValue)", [
+            URLQueryItem(name: "filter", value: filter)
+        ], refresh: false)
         let entries: [Fields] = response.read("data") ?? []
         for entry in entries {
             let aliases: [Fields] = entry.read("titles") ?? []
@@ -1373,49 +1346,645 @@ struct CatalogFacet: Hashable, Identifiable {
 struct CatalogFacetScreen: View {
     let facet: CatalogFacet
     @State private var sort = CatalogFacetSort.catalog
-    @State private var search = ""
 
     var body: some View {
-        Group {
-            if facet.category.usesGenreIndex {
-                results
-            } else if #available(iOS 26.0, *) {
-                results
-                    .searchable(text: $search, placement: .toolbar, prompt: "Search titles")
-                    .toolbar { DefaultToolbarItem(kind: .search, placement: .topBarTrailing) }
-                    .scrollDismissesKeyboard(.interactively)
-            } else {
-                results
-                    .searchable(
-                        text: $search, placement: .navigationBarDrawer(displayMode: .automatic),
-                        prompt: "Search titles")
-                    .scrollDismissesKeyboard(.interactively)
+        PosterResults(name: facet.name, shelf: nil, query: "", kind: facet.kind, facet: facet, sort: sort)
+            .navigationTitle(facet.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Sort titles", selection: $sort) {
+                            ForEach(CatalogFacetSort.allCases) { option in
+                                Text(option.rawValue).tag(option)
+                            }
+                        }
+                        .sensoryFeedback(.selection, trigger: sort)
+                    } label: {
+                        Label("Sort titles", systemImage: "arrow.up.arrow.down")
+                    }
+                    .accessibilityValue(sort.rawValue)
+                }
             }
-        }
-        .navigationTitle(facet.category.usesGenreIndex ? facet.name : "More from \(facet.name)")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker("Sort titles", selection: $sort) {
-                        ForEach(CatalogFacetSort.allCases) { option in
-                            Text(option.rawValue).tag(option)
+    }
+}
+
+/// A company MyAnimeList credits with an anime — a studio, a producer or a
+/// licensor — as its page draws it: the logo, the names it is known by, its
+/// favorites, when it was established, its history, the links it carries and the
+/// anime it is credited with. A studio or producer chip on a title opens it by
+/// the name the chip carries; the catalog finds the company's own page.
+struct CompanyScreen: View {
+    @Environment(Store.self) private var store
+    let route: CompanyRoute
+
+    @State private var company: Company?
+    @State private var loading = false
+    @State private var failed = false
+    @State private var generation = UUID()
+    @State private var titles: [Title] = []
+    @State private var page = 1
+    @State private var more = false
+    @State private var loadingTitles = false
+    @State private var loadedTitles = false
+    @State private var titlesMessage: String?
+    @State private var titlesGeneration = UUID()
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: LedgerLayout.sectionGap) {
+                if let company {
+                    header(company).padding(.horizontal, LedgerLayout.inset)
+                    if let about = company.about, !about.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            LedgerSectionTitle("Information")
+                            Text(about)
+                                .font(.subheadline)
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.horizontal, LedgerLayout.inset)
+                    }
+                    if !company.external.isEmpty { links(company.external) }
+                    HStack(spacing: 8) {
+                        LedgerSectionTitle("Titles")
+                        Spacer(minLength: 0)
+                        if company.count > 0 {
+                            Text("All (\(company.count.formatted()))")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
                         }
                     }
-                    .sensoryFeedback(.selection, trigger: sort)
-                } label: {
-                    Label("Sort titles", systemImage: "arrow.up.arrow.down")
+                    .padding(.horizontal, LedgerLayout.inset)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 16) {
+                        ForEach(titles) { CoverTile(title: $0) }
+                    }
+                    .padding(.horizontal, 18)
+                    if let titlesMessage {
+                        LedgerProblem(message: titlesMessage) { await loadTitles(reset: true) }
+                            .padding(.horizontal, LedgerLayout.inset)
+                    } else if more {
+                        NextPageIndicator(label: "Loading more titles", page: page) {
+                            if !loadingTitles { await loadTitles() }
+                        }
+                    } else if loadingTitles || !loadedTitles {
+                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+                    } else if titles.isEmpty {
+                        LedgerEmpty(
+                            title: "No titles", symbol: "book",
+                            message: "No anime credit \(company.name) yet."
+                        )
+                    }
+                } else if failed {
+                    LedgerProblem(message: "The company page could not be loaded.") {
+                        await load(refresh: true)
+                    }
+                    .padding(.horizontal, LedgerLayout.inset)
+                } else {
+                    ProgressView("Loading company").padding(.horizontal, LedgerLayout.inset)
                 }
-                .accessibilityValue(sort.rawValue)
             }
+            .padding(.vertical, 16)
+            .frame(maxWidth: 900)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Palette.background.ignoresSafeArea())
+        .navigationTitle(company?.name ?? route.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .refreshable { await load(refresh: true) }
+    }
+
+    private func header(_ company: Company) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Art(url: company.image, symbol: "building.2")
+                .frame(width: 104, height: 104)
+                .clipShape(.rect(cornerRadius: LedgerLayout.posterRadius))
+                .overlay {
+                    RoundedRectangle(cornerRadius: LedgerLayout.posterRadius, style: .continuous)
+                        .strokeBorder(Palette.hairline)
+                        .allowsHitTesting(false)
+                }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(company.name)
+                    .font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                if let japanese = company.japaneseName, japanese != company.name {
+                    Text(japanese)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !company.synonyms.isEmpty {
+                    Text(company.synonyms.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                let facts = Self.facts(company)
+                if !facts.isEmpty {
+                    Text(facts)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var results: some View {
-        PosterResults(name: facet.name, shelf: nil,
-                      query: search.trimmingCharacters(in: .whitespacesAndNewlines),
-                      kind: facet.kind, facet: facet, sort: sort)
+    private static func facts(_ company: Company) -> String {
+        var parts: [String] = []
+        if company.favorites > 0 { parts.append("\(company.favorites.formatted()) favorites") }
+        if let established = company.established {
+            parts.append("Established \(established.formatted(.dateTime.month(.abbreviated).year()))")
+        }
+        if company.count > 0 { parts.append("\(company.count.formatted()) anime") }
+        return parts.joined(separator: " · ")
     }
+
+    private func links(_ links: [CompanyLink]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LedgerSectionTitle("Links").padding(.horizontal, LedgerLayout.inset)
+            FlowLayout {
+                ForEach(links) { link in
+                    Link(destination: link.url) {
+                        HStack(spacing: 4) {
+                            Text(link.name)
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption2)
+                                .accessibilityHidden(true)
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .modifier(LedgerControlGlass(capsule: true))
+                    }
+                }
+            }
+            .padding(.horizontal, LedgerLayout.inset)
+        }
+    }
+
+    private func load(refresh: Bool = false) async {
+        guard !loading else { return }
+        let current = UUID()
+        generation = current
+        loading = true
+        failed = false
+        defer { if generation == current { loading = false } }
+        do {
+            let id = try await resolveID(refresh: refresh)
+            let response = try await store.api.catalog("producers/\(id)/full", [], refresh: refresh)
+            guard !Task.isCancelled, generation == current else { return }
+            let fields: Fields = response.read("data") ?? response
+            guard let loaded = Company(fields) else {
+                failed = true
+                return
+            }
+            company = loaded
+            await loadTitles(reset: true)
+        } catch {
+            guard !Task.isCancelled, generation == current else { return }
+            failed = true
+        }
+    }
+
+    /// The company the chip names: the producers list is searched for the name
+    /// and matched against every name a company carries, so the page's own id
+    /// comes from the catalog rather than from the title's payload.
+    private func resolveID(refresh: Bool) async throws -> Int {
+        let response = try await store.api.catalog("producers", [
+            URLQueryItem(name: "q", value: route.name),
+            URLQueryItem(name: "limit", value: "25"),
+        ], refresh: refresh)
+        let entries: [Fields] = response.read("data") ?? []
+        for entry in entries {
+            let titles: [Fields] = entry.read("titles") ?? []
+            let names = [entry.string("name")].compactMap { $0 }
+                + titles.compactMap { $0.string("title", "name") }
+            if names.contains(where: { $0.caseInsensitiveCompare(route.name) == .orderedSame }),
+                let id: Int = entry.read("mal_id", "malId", "id"), id > 0
+            {
+                return id
+            }
+        }
+        throw APIError(status: 404, message: "Could not find \(route.name) in the catalog.")
+    }
+
+    private func loadTitles(reset: Bool = false) async {
+        guard let company, !loadingTitles else { return }
+        let current = UUID()
+        titlesGeneration = current
+        loadingTitles = true
+        titlesMessage = nil
+        if reset {
+            page = 1
+            more = false
+        }
+        let requestedPage = reset ? 1 : page
+        defer { if titlesGeneration == current { loadingTitles = false } }
+        do {
+            let response = try await store.api.catalog(route.kind.rawValue, [
+                URLQueryItem(name: "producers", value: String(company.id)),
+                URLQueryItem(name: "page", value: String(requestedPage)),
+            ], refresh: false)
+            guard !Task.isCancelled, titlesGeneration == current else { return }
+            let result = catalogPage(response, kind: route.kind)
+            titles = unique(reset ? result.items : titles + result.items)
+            page = requestedPage + 1
+            more = result.more
+            loadedTitles = true
+        } catch {
+            guard !Task.isCancelled, titlesGeneration == current else { return }
+            titlesMessage = plainMessage(error, fallback: "Could not load the titles.")
+        }
+    }
+}
+
+/// A manga magazine MyAnimeList lists — "Shounen Jump (Weekly)" — as its page
+/// draws it: the magazine's name, how many manga it publishes, and the manga
+/// themselves, a page at a time. A serialization chip on a manga opens it; the
+/// catalog finds the magazine's own id by the name the chip carries.
+struct MagazineScreen: View {
+    @Environment(Store.self) private var store
+    let route: MagazineRoute
+
+    @State private var magazine: Magazine?
+    @State private var loading = false
+    @State private var failed = false
+    @State private var generation = UUID()
+    @State private var titles: [Title] = []
+    @State private var page = 1
+    @State private var more = false
+    @State private var loadingTitles = false
+    @State private var loadedTitles = false
+    @State private var titlesMessage: String?
+    @State private var titlesGeneration = UUID()
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: LedgerLayout.sectionGap) {
+                if let magazine {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(magazine.name)
+                            .font(.title2.bold())
+                            .fixedSize(horizontal: false, vertical: true)
+                        if magazine.count > 0 {
+                            Text("\(magazine.count.formatted()) manga")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                    .padding(.horizontal, LedgerLayout.inset)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 16) {
+                        ForEach(titles) { CoverTile(title: $0) }
+                    }
+                    .padding(.horizontal, 18)
+                    if let titlesMessage {
+                        LedgerProblem(message: titlesMessage) { await loadTitles(reset: true) }
+                            .padding(.horizontal, LedgerLayout.inset)
+                    } else if more {
+                        NextPageIndicator(label: "Loading more titles", page: page) {
+                            if !loadingTitles { await loadTitles() }
+                        }
+                    } else if loadingTitles || !loadedTitles {
+                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+                    } else if titles.isEmpty {
+                        LedgerEmpty(
+                            title: "No manga", symbol: "book",
+                            message: "No manga are published in \(magazine.name) yet."
+                        )
+                    }
+                } else if failed {
+                    LedgerProblem(message: "The magazine page could not be loaded.") {
+                        await load(refresh: true)
+                    }
+                    .padding(.horizontal, LedgerLayout.inset)
+                } else {
+                    ProgressView("Loading magazine").padding(.horizontal, LedgerLayout.inset)
+                }
+            }
+            .padding(.vertical, 16)
+            .frame(maxWidth: 900)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Palette.background.ignoresSafeArea())
+        .navigationTitle(magazine?.name ?? route.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .refreshable { await load(refresh: true) }
+    }
+
+    private func load(refresh: Bool = false) async {
+        guard !loading else { return }
+        let current = UUID()
+        generation = current
+        loading = true
+        failed = false
+        defer { if generation == current { loading = false } }
+        do {
+            let magazine = try await find(refresh: refresh)
+            guard !Task.isCancelled, generation == current else { return }
+            self.magazine = magazine
+            await loadTitles(reset: true)
+        } catch {
+            guard !Task.isCancelled, generation == current else { return }
+            failed = true
+        }
+    }
+
+    /// The magazine the chip names, found in the catalog's list of magazines by
+    /// its name: the list answers the magazine's own id and how many manga it
+    /// publishes, and the manga themselves are read under that id.
+    private func find(refresh: Bool) async throws -> Magazine {
+        let response = try await store.api.catalog("magazines", [
+            URLQueryItem(name: "q", value: route.name),
+            URLQueryItem(name: "limit", value: "25"),
+        ], refresh: refresh)
+        let entries: [Fields] = response.read("data") ?? []
+        let magazines = entries.compactMap(Magazine.init)
+        if let match = magazines.first(where: { $0.name.caseInsensitiveCompare(route.name) == .orderedSame }) {
+            return match
+        }
+        throw APIError(status: 404, message: "Could not find \(route.name) in the catalog.")
+    }
+
+    private func loadTitles(reset: Bool = false) async {
+        guard let magazine, !loadingTitles else { return }
+        let current = UUID()
+        titlesGeneration = current
+        loadingTitles = true
+        titlesMessage = nil
+        if reset {
+            page = 1
+            more = false
+        }
+        let requestedPage = reset ? 1 : page
+        defer { if titlesGeneration == current { loadingTitles = false } }
+        do {
+            let response = try await store.api.catalog("manga", [
+                URLQueryItem(name: "magazines", value: String(magazine.id)),
+                URLQueryItem(name: "page", value: String(requestedPage)),
+            ], refresh: false)
+            guard !Task.isCancelled, titlesGeneration == current else { return }
+            let result = catalogPage(response, kind: .manga)
+            titles = unique(reset ? result.items : titles + result.items)
+            page = requestedPage + 1
+            more = result.more
+            loadedTitles = true
+        } catch {
+            guard !Task.isCancelled, titlesGeneration == current else { return }
+            titlesMessage = plainMessage(error, fallback: "Could not load the titles.")
+        }
+    }
+}
+
+/// Every manga magazine the catalog lists, the one with the most manga first:
+/// each row names the magazine and how many it publishes, and opens the
+/// magazine's page with the manga it holds.
+struct MagazinesScreen: View {
+    @Environment(Store.self) private var store
+    @State private var magazines: [Magazine] = []
+    @State private var page = 1
+    @State private var more = false
+    @State private var loading = false
+    @State private var loaded = false
+    @State private var message: String?
+    @State private var search = ""
+    @State private var generation = UUID()
+
+    private var searchTerm: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(magazines) { magazine in
+                    NavigationLink(value: MagazineRoute(name: magazine.name)) {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(magazine.name)
+                                .font(.body)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 8)
+                            if magazine.count > 0 {
+                                Text("\(magazine.count.formatted())")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
+                        .padding(.horizontal, LedgerLayout.inset)
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Divider().overlay(Palette.hairline).padding(.horizontal, LedgerLayout.inset)
+                }
+                if let message {
+                    LedgerProblem(message: message) { await load(reset: true) }
+                        .padding(LedgerLayout.inset)
+                } else if more {
+                    NextPageIndicator(label: "Loading more magazines", page: page) {
+                        if !loading { await load() }
+                    }
+                } else if !loaded || loading {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+                } else if magazines.isEmpty {
+                    LedgerEmpty(
+                        title: "No magazines", symbol: "book.closed",
+                        message: "No magazine matches this search."
+                    ) {
+                        if !searchTerm.isEmpty { Button("Clear Search") { search = "" } }
+                    }
+                    .padding(LedgerLayout.inset)
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .background(Palette.background.ignoresSafeArea())
+        .navigationTitle("Magazines")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, prompt: "Search magazines")
+        .scrollDismissesKeyboard(.interactively)
+        .task(id: searchTerm) { await load(reset: true) }
+    }
+
+    private func load(reset: Bool = false) async {
+        guard !loading else { return }
+        let current = UUID()
+        generation = current
+        loading = true
+        message = nil
+        if reset {
+            page = 1
+            more = false
+            magazines = []
+            loaded = false
+        }
+        let requestedPage = reset ? 1 : page
+        defer { if generation == current { loading = false } }
+        do {
+            if reset, !searchTerm.isEmpty { try? await Task.sleep(for: .milliseconds(350)) }
+            var params = [
+                URLQueryItem(name: "page", value: String(requestedPage)),
+                URLQueryItem(name: "order_by", value: "count"),
+                URLQueryItem(name: "sort", value: "desc"),
+                URLQueryItem(name: "limit", value: "50"),
+            ]
+            if !searchTerm.isEmpty { params.append(URLQueryItem(name: "q", value: searchTerm)) }
+            let response = try await store.api.catalog("magazines", params, refresh: false)
+            guard !Task.isCancelled, generation == current else { return }
+            let result = magazinePage(response)
+            magazines = unique(reset ? result.items : magazines + result.items)
+            page = requestedPage + 1
+            more = result.more
+            loaded = true
+        } catch {
+            guard !Task.isCancelled, generation == current else { return }
+            message = plainMessage(error, fallback: "Could not load the magazines.")
+        }
+    }
+}
+
+/// Every company the catalog credits with an anime — a studio, a producer or a
+/// licensor — the most favorited first: each row draws its logo, its name, its
+/// favorites and how many anime credit it, and opens the company's page.
+struct CompaniesScreen: View {
+    @Environment(Store.self) private var store
+    @State private var companies: [Company] = []
+    @State private var page = 1
+    @State private var more = false
+    @State private var loading = false
+    @State private var loaded = false
+    @State private var message: String?
+    @State private var search = ""
+    @State private var generation = UUID()
+
+    private var searchTerm: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(companies) { company in
+                    NavigationLink(value: CompanyRoute(name: company.name, kind: .anime)) {
+                        HStack(alignment: .top, spacing: 12) {
+                            Art(url: company.image, symbol: "building.2")
+                                .frame(width: 46, height: 46)
+                                .clipShape(.rect(cornerRadius: LedgerLayout.rowRadius))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(company.name)
+                                    .font(.body)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                let facts = Self.facts(company)
+                                if !facts.isEmpty {
+                                    Text(facts)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.top, 2)
+                            Spacer(minLength: 8)
+                        }
+                        .padding(.horizontal, LedgerLayout.inset)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Divider().overlay(Palette.hairline).padding(.horizontal, LedgerLayout.inset)
+                }
+                if let message {
+                    LedgerProblem(message: message) { await load(reset: true) }
+                        .padding(LedgerLayout.inset)
+                } else if more {
+                    NextPageIndicator(label: "Loading more companies", page: page) {
+                        if !loading { await load() }
+                    }
+                } else if !loaded || loading {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+                } else if companies.isEmpty {
+                    LedgerEmpty(
+                        title: "No companies", symbol: "building.2",
+                        message: "No company matches this search."
+                    ) {
+                        if !searchTerm.isEmpty { Button("Clear Search") { search = "" } }
+                    }
+                    .padding(LedgerLayout.inset)
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .background(Palette.background.ignoresSafeArea())
+        .navigationTitle("Companies")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, prompt: "Search companies")
+        .scrollDismissesKeyboard(.interactively)
+        .task(id: searchTerm) { await load(reset: true) }
+    }
+
+    private static func facts(_ company: Company) -> String {
+        var parts: [String] = []
+        if company.favorites > 0 { parts.append("\(company.favorites.formatted()) favorites") }
+        if company.count > 0 { parts.append("\(company.count.formatted()) anime") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func load(reset: Bool = false) async {
+        guard !loading else { return }
+        let current = UUID()
+        generation = current
+        loading = true
+        message = nil
+        if reset {
+            page = 1
+            more = false
+            companies = []
+            loaded = false
+        }
+        let requestedPage = reset ? 1 : page
+        defer { if generation == current { loading = false } }
+        do {
+            if reset, !searchTerm.isEmpty { try? await Task.sleep(for: .milliseconds(350)) }
+            var params = [
+                URLQueryItem(name: "page", value: String(requestedPage)),
+                URLQueryItem(name: "order_by", value: "favorites"),
+                URLQueryItem(name: "sort", value: "desc"),
+                URLQueryItem(name: "limit", value: "50"),
+            ]
+            if !searchTerm.isEmpty { params.append(URLQueryItem(name: "q", value: searchTerm)) }
+            let response = try await store.api.catalog("producers", params, refresh: false)
+            guard !Task.isCancelled, generation == current else { return }
+            let result = companyPage(response)
+            companies = unique(reset ? result.items : companies + result.items)
+            page = requestedPage + 1
+            more = result.more
+            loaded = true
+        } catch {
+            guard !Task.isCancelled, generation == current else { return }
+            message = plainMessage(error, fallback: "Could not load the companies.")
+        }
+    }
+}
+
+/// The magazines one page of the catalog carries, and whether a page after it
+/// is offered.
+private func magazinePage(_ result: Fields) -> Page<Magazine> {
+    let rows: [Fields] = result.read("data") ?? []
+    let pagination: Fields? = result.read("pagination")
+    return Page(items: rows.compactMap(Magazine.init),
+                more: pagination?.read("has_next_page") ?? false)
+}
+
+/// The companies one page of the catalog carries, and whether a page after it
+/// is offered.
+private func companyPage(_ result: Fields) -> Page<Company> {
+    let rows: [Fields] = result.read("data") ?? []
+    let pagination: Fields? = result.read("pagination")
+    return Page(items: rows.compactMap(Company.init),
+                more: pagination?.read("has_next_page") ?? false)
 }
 
 /// The Feed's bottom sentinel. A `task` on this row would fire as soon as the
@@ -1544,69 +2113,6 @@ private struct SearchResultCard: View {
     }
 }
 
-private enum ProducerPeriod: Hashable {
-    case announced
-    case year(Int)
-    case unknown
-
-    init(_ title: Title) {
-        if let year = title.releaseYear {
-            self = .year(year)
-        } else {
-            let status = title.catalogStatus?.lowercased().replacingOccurrences(of: "_", with: " ")
-            switch status {
-            case "not yet aired", "not yet published", "announced", "upcoming":
-                self = .announced
-            default:
-                self = .unknown
-            }
-        }
-    }
-
-    var heading: String {
-        switch self {
-        case .announced: "Announced"
-        case .year(let year): String(year)
-        case .unknown: "Year unknown"
-        }
-    }
-
-    var sortOrder: Int {
-        switch self {
-        case .announced: Int.max
-        case .year(let year): year
-        case .unknown: Int.min
-        }
-    }
-}
-
-private struct ProducerTitleRow: View {
-    let title: Title
-
-    var body: some View {
-        PreferredTitle(title: title) { item, name in
-            NavigationLink(value: item) {
-                HStack(alignment: .top, spacing: 8) {
-                    PosterArt(url: item.image, symbol: item.kind == .anime ? "film" : "book", width: 78)
-                        .clipShape(.rect(cornerRadius: LedgerLayout.rowRadius))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(name).font(.body)
-                        if let total = item.total {
-                            let unit = item.kind == .anime ? "episode" : "chapter"
-                            Text("\(total) \(total == 1 ? unit : unit + "s") total")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.top, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-}
-
 struct PosterResults: View {
     @Environment(Store.self) private var store
     let name: String
@@ -1632,9 +2138,8 @@ struct PosterResults: View {
     @State private var failureMessage: String?
 
     private var requestKey: String { answerKey }
-    private var showsProducerRows: Bool { facet?.category.usesGenreIndex == false }
     /// What this screen asks for, named by the page it asks rather than by the
-    /// kind alone: two studios share a kind, a sort and an empty search, so their
+    /// kind alone: two genres share a kind, a sort and an empty search, so their
     /// answers are kept apart.
     private var answerKey: String {
         let source = facet.map { "facet:\($0.category):\($0.malID ?? 0):\($0.name)" }
@@ -1644,10 +2149,8 @@ struct PosterResults: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: showsProducerRows ? 8 : 16, pinnedViews: showsProducerRows ? .sectionHeaders : []) {
-                if showsProducerRows {
-                    producerSections
-                } else if query.isEmpty {
+            LazyVStack(spacing: 16) {
+                if query.isEmpty {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 16) {
                         ForEach(titles) { CoverTile(title: $0) }
                     }
@@ -1678,9 +2181,9 @@ struct PosterResults: View {
                     }
                 }
             }
-            .scrollTargetLayout(isEnabled: !query.isEmpty && !showsProducerRows)
-            .padding(.horizontal, showsProducerRows ? 8 : 18)
-            .padding(.vertical, showsProducerRows ? 4 : 18)
+            .scrollTargetLayout(isEnabled: !query.isEmpty)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 18)
             .frame(maxWidth: 900).frame(maxWidth: .infinity)
         }
         .scrollPosition(id: $visibleResult)
@@ -1713,31 +2216,6 @@ struct PosterResults: View {
         }
     }
 
-    private var producerSections: some View {
-        let groups = Dictionary(grouping: titles, by: ProducerPeriod.init)
-        let openPeriod = more ? titles.last.map(ProducerPeriod.init) : nil
-        return ForEach(groups.keys.sorted { $0.sortOrder > $1.sortOrder }, id: \.self) { period in
-            let items = groups[period, default: []]
-            Section {
-                ForEach(items) { ProducerTitleRow(title: $0) }
-            } header: {
-                HStack {
-                    Text(period.heading).foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(items.count.formatted())\(period == openPeriod ? "+" : "")")
-                        .monospacedDigit()
-                }
-                .font(.subheadline)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 38)
-                .modifier(ListStatusGlass(isInteractive: false))
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.vertical, 3)
-            }
-        }
-    }
-
     private func load(refresh: Bool = false) async {
         let current = UUID()
         generation = current
@@ -1753,7 +2231,7 @@ struct PosterResults: View {
                 return try await shelf.page(requestedPage, api: store.api, refresh: force)
             }
             if let facet {
-                lastRequest = "\(facet.category.filter) · \(facet.name) · page \(requestedPage) · \(sort.rawValue)"
+                lastRequest = "genres · \(facet.name) · page \(requestedPage) · \(sort.rawValue)"
                 return try await facet.page(requestedPage, query: query, sort: sort, api: store.api, refresh: force)
             }
             let filters = [
@@ -1915,6 +2393,21 @@ struct CatalogBrowser: View {
                         Label("Catalog filters", systemImage: "slider.horizontal.3")
                     }
                     .accessibilityValue(mode.rawValue)
+                }
+            }
+            // Magazines and companies are catalogued the way genres are: a
+            // magazine lists the manga it publishes and a company the anime it
+            // is credited with, so each opens its own page from here.
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    NavigationLink(value: CompaniesRoute()) {
+                        Label("Companies", systemImage: "building.2")
+                    }
+                    NavigationLink(value: MagazinesRoute()) {
+                        Label("Magazines", systemImage: "book.closed")
+                    }
+                } label: {
+                    Label("Browse companies and magazines", systemImage: "building.2")
                 }
             }
         }
