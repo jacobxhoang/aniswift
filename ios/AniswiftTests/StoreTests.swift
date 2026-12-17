@@ -63,6 +63,16 @@ private final class StubAPI: APIClient {
         return nil
     }
 
+    func newsPage(_ page: Int, refresh: Bool) async throws -> (items: [NewsItem], more: Bool) {
+        if let failure { throw failure }
+        return ([], false)
+    }
+
+    func newsBody(_ id: Int) async throws -> [NewsBlock] {
+        if let failure { throw failure }
+        return []
+    }
+
     func profileFriends(for name: String) async throws -> [Friend] {
         if let failure { throw failure }
         return []
@@ -564,5 +574,65 @@ struct WholeListTests {
         #expect(stopped)
         #expect(store.lists[.anime]?.count == 1)
         ListCache.remove()
+    }
+}
+
+@Suite("News markup")
+struct NewsMarkupTests {
+    private struct Run {
+        let text: String
+        let link: URL?
+        let intent: InlinePresentationIntent?
+    }
+
+    private func runs(_ text: AttributedString) -> [Run] {
+        text.runs.map { run in
+            Run(
+                text: String(text[run.range].characters), link: run.link,
+                intent: run.inlinePresentationIntent)
+        }
+    }
+
+    @Test("An anchor's italics carry the link and the emphasis together")
+    func anchorItalics() {
+        let text = NewsMarkup.attributed(
+            #"The site for <a href="https://myanimelist.net/anime/61968/" rel="nofollow"><i>Monogatari</i></a>"#
+                + " revealed.")
+        #expect(String(text.characters) == "The site for Monogatari revealed.")
+        let parts = runs(text)
+        #expect(parts.count == 3)
+        #expect(parts[0].link == nil)
+        #expect(parts[0].intent == nil)
+        #expect(parts[1].text == "Monogatari")
+        #expect(parts[1].link == URL(string: "https://myanimelist.net/anime/61968/"))
+        #expect(parts[1].intent == .emphasized)
+        #expect(parts[2].link == nil)
+        #expect(parts[2].intent == nil)
+    }
+
+    @Test("Bold inside a span keeps its text and drops the span")
+    func boldInsideSpan() {
+        let text = NewsMarkup.attributed(
+            #"A note <span style="font-size: 80%;"><span style="color: red"><b>NEW</b></span></span> cast."#)
+        #expect(String(text.characters) == "A note NEW cast.")
+        let parts = runs(text)
+        #expect(parts.count == 3)
+        #expect(parts[1].text == "NEW")
+        #expect(parts[1].intent == .stronglyEmphasized)
+        #expect(parts[1].link == nil)
+    }
+
+    @Test("Entities are read back into the characters they stand for")
+    func entities() {
+        let text = NewsMarkup.attributed(
+            "Off &amp; on, it&#039;s &quot;Fool Night&quot; &times; 2 &eacute;t&eacute;.")
+        #expect(String(text.characters) == "Off & on, it's \"Fool Night\" × 2 été.")
+    }
+
+    @Test("A tag that names no link leaves its text unlinked")
+    func deadAnchor() {
+        let text = NewsMarkup.attributed(#"<a name="top">Top</a> and <u></u>more."#)
+        #expect(String(text.characters) == "Top and more.")
+        #expect(text.runs.allSatisfy { $0.link == nil })
     }
 }

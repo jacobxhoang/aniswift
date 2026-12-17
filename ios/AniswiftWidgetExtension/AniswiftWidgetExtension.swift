@@ -337,8 +337,27 @@ struct AniswiftWidgetView: View {
 
     /// The widget's own name is the heading in the gallery and on the Home
     /// Screen, so the rows start at the top of the card instead of repeating
-    /// "Last Updated Anime" inside it.
+    /// "Last Updated Anime" inside it. The Lock Screen draws no name above a
+    /// card, so its accessory layouts carry the newest title themselves: two
+    /// lines in the rectangular slot, one line beside the clock, or a ring
+    /// around its progress.
     var body: some View {
+        Group {
+            if family == .accessoryInline {
+                inlineLayout
+            } else if family == .accessoryRectangular {
+                rectangularLayout
+            } else if family == .accessoryCircular {
+                circularLayout
+            } else {
+                homeLayout
+            }
+        }
+        .widgetURL(WidgetRoute.list(entry.kind))
+        .containerBackground(.fill.tertiary, for: .widget)
+    }
+
+    private var homeLayout: some View {
         VStack(alignment: .leading, spacing: 8) {
             if visible.isEmpty {
                 WidgetEmptyNote(text: "list")
@@ -355,8 +374,68 @@ struct AniswiftWidgetView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .widgetURL(WidgetRoute.list(entry.kind))
-        .containerBackground(.fill.tertiary, for: .widget)
+    }
+
+    /// One line beside the clock: the newest title and how far the reader is.
+    @ViewBuilder
+    private var inlineLayout: some View {
+        if let row = entry.rows.first {
+            Label("\(row.name) · \(progress(row))",
+                  systemImage: row.kind == "anime" ? "film" : "books.vertical")
+        } else {
+            Text("Open Aniswift to read your list.")
+        }
+    }
+
+    /// Two lines in the rectangular slot: the newest title and its progress.
+    /// The Lock Screen draws a widget in vibrant mode, so the text keeps its
+    /// hierarchy and the system's own tint rather than the card's colours.
+    @ViewBuilder
+    private var rectangularLayout: some View {
+        if let row = entry.rows.first {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name)
+                    .font(.headline)
+                    .lineLimit(2)
+                Text(progress(row))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Text("No \(entry.kind) yet").font(.headline)
+        }
+    }
+
+    /// A ring in the circular slot: how far through the newest title the reader
+    /// is, with the count in the middle.
+    @ViewBuilder
+    private var circularLayout: some View {
+        if let row = entry.rows.first {
+            Gauge(value: fraction(row), in: 0...1) {
+                Text(row.kind == "anime" ? "Episodes" : "Chapters")
+            } currentValueLabel: {
+                Text("\(row.progress)")
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+        } else {
+            Gauge(value: 0, in: 0...1) {
+                Text("")
+            } currentValueLabel: {
+                Text("—")
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+        }
+    }
+
+    private func fraction(_ row: WidgetRow) -> Double {
+        guard let total = row.total, total > 0 else { return 0 }
+        return min(Double(row.progress) / Double(total), 1)
+    }
+
+    private func progress(_ row: WidgetRow) -> String {
+        if let total = row.total { return "\(row.progress) / \(total)" }
+        return "\(row.progress)"
     }
 }
 
@@ -542,6 +621,22 @@ struct AniswiftAiringView: View {
     }
 
     var body: some View {
+        Group {
+            if family == .accessoryInline {
+                inlineLayout
+            } else if family == .accessoryRectangular {
+                rectangularLayout
+            } else if family == .accessoryCircular {
+                circularLayout
+            } else {
+                homeLayout
+            }
+        }
+        .widgetURL(WidgetRoute.list("anime"))
+        .containerBackground(.fill.tertiary, for: .widget)
+    }
+
+    private var homeLayout: some View {
         VStack(alignment: .leading, spacing: 8) {
             if visible.isEmpty {
                 WidgetEmptyNote(text: "list")
@@ -563,8 +658,98 @@ struct AniswiftAiringView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .widgetURL(WidgetRoute.list("anime"))
-        .containerBackground(.fill.tertiary, for: .widget)
+    }
+
+    /// One line beside the clock: when the first anime's next episode airs.
+    @ViewBuilder
+    private var inlineLayout: some View {
+        if let row = entry.rows.first {
+            if let airing = entry.airing[row.id] {
+                Label(airing.line(), systemImage: "play.tv")
+            } else {
+                Label(row.name, systemImage: "play.tv")
+            }
+        } else {
+            Text("Open Aniswift to see your next episode.")
+        }
+    }
+
+    /// The title and when its next episode airs, in the rectangular slot. The
+    /// Lock Screen draws a widget in vibrant mode, so the text keeps its
+    /// hierarchy and the system's own tint rather than the card's colours.
+    @ViewBuilder
+    private var rectangularLayout: some View {
+        if let row = entry.rows.first {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                if let airing = entry.airing[row.id] {
+                    Text(airing.line())
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                } else {
+                    Text(progress(row))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Text("No anime yet").font(.headline)
+        }
+    }
+
+    /// A ring in the circular slot: the days until the next episode, over a
+    /// week, or how far the reader is through the title when no schedule is
+    /// known.
+    @ViewBuilder
+    private var circularLayout: some View {
+        if let row = entry.rows.first {
+            if let airing = entry.airing[row.id] {
+                let days = days(until: airing.date)
+                Gauge(value: min(Double(days) / 7, 1), in: 0...1) {
+                    Text(days == 1 ? "Day" : "Days")
+                } currentValueLabel: {
+                    Text(days == 0 ? "Now" : "\(days)")
+                }
+                .gaugeStyle(.accessoryCircularCapacity)
+            } else {
+                Gauge(value: fraction(row), in: 0...1) {
+                    Text("Episodes")
+                } currentValueLabel: {
+                    Text("\(row.progress)")
+                }
+                .gaugeStyle(.accessoryCircularCapacity)
+            }
+        } else {
+            Gauge(value: 0, in: 0...1) {
+                Text("")
+            } currentValueLabel: {
+                Text("—")
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+        }
+    }
+
+    private func days(until date: Date) -> Int {
+        let calendar = Calendar.current
+        return max(
+            0,
+            calendar.dateComponents(
+                [.day], from: calendar.startOfDay(for: .now),
+                to: calendar.startOfDay(for: date)).day ?? 0)
+    }
+
+    private func fraction(_ row: WidgetRow) -> Double {
+        guard let total = row.total, total > 0 else { return 0 }
+        return min(Double(row.progress) / Double(total), 1)
+    }
+
+    private func progress(_ row: WidgetRow) -> String {
+        if let total = row.total { return "\(row.progress) / \(total)" }
+        return "\(row.progress)"
     }
 }
 
@@ -717,8 +902,11 @@ struct AniswiftAnimeWidget: Widget {
             AniswiftWidgetView(entry: entry)
         }
         .configurationDisplayName("Last Updated Anime")
-        .description("Your most recently updated anime, with a button to add an episode.")
-        .supportedFamilies([.systemMedium, .systemLarge])
+        .description("Your most recently updated anime: on the Home Screen with a button to add an episode, and on the Lock Screen as its title and progress.")
+        .supportedFamilies([
+            .systemMedium, .systemLarge, .accessoryInline, .accessoryRectangular,
+            .accessoryCircular,
+        ])
     }
 }
 
@@ -730,8 +918,11 @@ struct AniswiftMangaWidget: Widget {
             AniswiftWidgetView(entry: entry)
         }
         .configurationDisplayName("Last Updated Manga")
-        .description("Your most recently updated manga, with a button to add a chapter.")
-        .supportedFamilies([.systemMedium, .systemLarge])
+        .description("Your most recently updated manga: on the Home Screen with a button to add a chapter, and on the Lock Screen as its title and progress.")
+        .supportedFamilies([
+            .systemMedium, .systemLarge, .accessoryInline, .accessoryRectangular,
+            .accessoryCircular,
+        ])
     }
 }
 
@@ -746,8 +937,11 @@ struct AniswiftAiringWidget: Widget {
             AniswiftAiringView(entry: entry)
         }
         .configurationDisplayName("Next Episode")
-        .description("The anime you are watching, with when each next episode airs. The +1 that adds one is on the medium and large sizes.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .description("The anime you are watching, with when each next episode airs: on the Home Screen with a +1 on the medium and large sizes, and on the Lock Screen as the countdown.")
+        .supportedFamilies([
+            .systemSmall, .systemMedium, .systemLarge, .accessoryInline, .accessoryRectangular,
+            .accessoryCircular,
+        ])
     }
 }
 
@@ -776,12 +970,14 @@ struct AniswiftStatsProvider: TimelineProvider {
     }
 }
 
-/// One total: its figure, and what it counts.
+/// One total: its figure, what it counts, and the one word the Lock Screen's
+/// inline slot names it with.
 private struct AniswiftStatistic: Identifiable {
     let id: String
     let symbol: String
     let value: String
     let label: String
+    let unit: String
 }
 
 struct AniswiftStatsView: View {
@@ -799,7 +995,7 @@ struct AniswiftStatsView: View {
                 AniswiftStatistic(
                     id: "anime", symbol: "tv",
                     value: count.formatted(.number.locale(Locale(identifier: "en_US"))),
-                    label: "anime watched"))
+                    label: "anime watched", unit: "anime"))
         }
         if let days = stats.daysWatched {
             items.append(
@@ -807,23 +1003,30 @@ struct AniswiftStatsView: View {
                     id: "days", symbol: "calendar",
                     value: days.formatted(
                         .number.precision(.fractionLength(0...1)).locale(Locale(identifier: "en_US"))),
-                    label: "days watched"))
+                    label: "days watched", unit: "days"))
         }
         if let count = stats.mangaCount {
             items.append(
                 AniswiftStatistic(
                     id: "manga", symbol: "books.vertical",
                     value: count.formatted(.number.locale(Locale(identifier: "en_US"))),
-                    label: "manga read"))
+                    label: "manga read", unit: "manga"))
         }
         if let count = stats.chaptersRead {
             items.append(
                 AniswiftStatistic(
                     id: "chapters", symbol: "book",
                     value: count.formatted(.number.locale(Locale(identifier: "en_US"))),
-                    label: "chapters read"))
+                    label: "chapters read", unit: "chapters"))
         }
         return items
+    }
+
+    /// The two totals the Lock Screen reads, whose slots are small: the anime
+    /// and manga counts. Days watched and chapters read stay on the Home Screen.
+    private var accessoryStatistics: [AniswiftStatistic] {
+        let counts = statistics.filter { $0.id == "anime" || $0.id == "manga" }
+        return counts.isEmpty ? Array(statistics.prefix(2)) : counts
     }
 
     var body: some View {
@@ -831,6 +1034,10 @@ struct AniswiftStatsView: View {
             if statistics.isEmpty {
                 WidgetEmptyNote(text: "statistics")
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            } else if family == .accessoryInline {
+                inlineLayout
+            } else if family == .accessoryRectangular {
+                rectangularLayout
             } else if family == .systemSmall {
                 smallLayout
             } else if family == .systemLarge {
@@ -841,6 +1048,44 @@ struct AniswiftStatsView: View {
         }
         .widgetURL(WidgetRoute.profile)
         .containerBackground(.fill.tertiary, for: .widget)
+    }
+
+    /// One line beside the clock: the anime and manga counts, each with the one
+    /// word that names it.
+    private var inlineLayout: some View {
+        let parts = accessoryStatistics.map { "\($0.value) \($0.unit)" }
+        return Label(parts.joined(separator: " · "), systemImage: "chart.bar")
+    }
+
+    /// Two counts in the rectangular slot, each as the Lock Screen draws it: its
+    /// glyph and its words on the left, its figure at the right edge with the one
+    /// word under it. The Lock Screen reads vibrant content, so the text keeps
+    /// its hierarchy and the system's own tint rather than the card's colours.
+    private var rectangularLayout: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(accessoryStatistics) { item in
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: item.symbol)
+                        .font(.caption)
+                        .accessibilityHidden(true)
+                    Text("\(item.value) \(item.label)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text(item.value)
+                            .font(.headline.monospacedDigit())
+                        Text(item.unit)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(item.value) \(item.label)")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Two totals, each with its glyph and a rule between them: what the small
@@ -935,8 +1180,10 @@ struct AniswiftStatsWidget: Widget {
             AniswiftStatsView(entry: entry)
         }
         .configurationDisplayName("Profile Statistics")
-        .description("Your anime and manga totals, and how many days you have watched.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .description("Your anime and manga totals, and how many days you have watched: the Home Screen draws all four, the Lock Screen the two counts.")
+        .supportedFamilies([
+            .systemSmall, .systemMedium, .systemLarge, .accessoryInline, .accessoryRectangular,
+        ])
     }
 }
 

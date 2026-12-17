@@ -18,14 +18,18 @@ its own.
   while you are behind and green once you have caught up. Tapping a poster shows it full screen, where it zooms on a
   double tap or pinch and closes from the glass X. Characters open their own
   profile, their voice actors and a manga’s authors open a page of their roles and staff credits.
-- **Friends feed** — public updates from MyAnimeList friends, paged as you scroll through recent updates and older
-  entries, and native friend profiles with statistics, favorites, recent activity and the friend's own friends.
+- **Feed** — two tabs: friends' public updates from MyAnimeList, paged as you scroll through recent updates and
+  older entries (with native friend profiles: statistics, favorites, recent activity and the friend's own friends),
+  and MyAnimeList's **News**, the list the official app opens its home feed on — each article with its categories,
+  its picture, its time, who posted it and its comment count; a row opens the article in the app, its text, pictures
+  and video card read from the page, with the page itself a Safari tap away for its comments.
 - **Profile** — account statistics, friends, public favorites (anime, manga, characters and people), custom
   lists, and a share link to the MyAnimeList profile.
-- **Home Screen widgets** — **Last Updated Anime** and **Last Updated Manga**, a medium card with the newest
-  title's poster, a progress bar, the count and a **+1** that updates MyAnimeList without opening the app;
-  **Next Episode**, in every size, with the countdown to each airing anime's next episode; and **Profile
-  Statistics**, which draws the account's totals.
+- **Home Screen and Lock Screen widgets** — **Last Updated Anime** and **Last Updated Manga**, a medium card
+  with the newest title's poster, a progress bar, the count and a **+1** that updates MyAnimeList without opening
+  the app; **Next Episode**, in every size, with the countdown to each airing anime's next episode; and
+  **Profile Statistics**, which draws the account's totals — the four on the Home Screen, the anime and manga
+  counts on the Lock Screen. The Lock Screen layouts use the system's vibrant rendering.
 - **Settings** — appearance (System, Light or Dark), accent color, preferred title language, an adult-content switch, in-app link handling, a post-completion
   score prompt, preferred launch screen, which list groups open first, a Face ID or passcode lock with its timer, iOS 26
   tab-bar behavior, cache and search-history clearing, per-kind control over what a title page

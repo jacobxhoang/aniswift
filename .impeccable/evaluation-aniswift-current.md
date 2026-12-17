@@ -54,6 +54,7 @@ removed so the record is what the app is now, not what it was at each step.
 - Landscape, Split View and Stage Manager.
 - Light appearance since the flat panels were added.
 - A widget's **+1** tapped on the card, a refused tap's mark, and a large widget family.
+- A Lock Screen widget, in any of the three accessory slots.
 
 ## Refused by the record
 

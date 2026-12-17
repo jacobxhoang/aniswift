@@ -1984,6 +1984,9 @@ struct CatalogBrowser: View {
 struct FriendsScreen: View {
     @Environment(Store.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Which of the Feed's two lists is drawn: the reader's friends, or
+    /// MyAnimeList's news, which the official app opens its home feed on.
+    @State private var section = FeedSection.friends
 
     var body: some View {
         // A ScrollView, not a List: List resolves a row that contains links as a
@@ -1991,69 +1994,18 @@ struct FriendsScreen: View {
         // instead of the title. Plain links own their hit areas here.
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if store.checking {
-                    ProgressView("Checking session").padding(rowInsets)
-                } else if store.account == nil {
-                    // Signed out, the Feed explains itself in the same panel as
-                    // the lists and the Profile, with the way in: it was the one
-                    // tab that said it in bare text.
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("See what your MyAnimeList friends are watching and reading.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        SignInButton()
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .ledgerPanel()
-                    .padding(rowInsets)
-                } else {
-                    if store.feedStatus.isShowingSavedData, !store.activity.isEmpty {
-                        SavedDataNote(savedAt: store.feedStatus.savedAt, message: store.feedStatus.failure,
-                                      isBusy: store.loadingFriends) {
-                            await store.loadFriends(reset: true)
-                        }
-                        .padding(rowInsets)
-                    } else if let message = store.friendMessage {
-                        LedgerProblem(message: message) { await store.loadFriends(reset: true) }
-                            .padding(rowInsets)
-                    }
-                    ForEach(store.activity) { item in
-                        PreferredTitle(title: store.named(item.title), showsLoadingTitle: false) { title, name in
-                            feedRow(item, title: title, name: name)
-                        }
-                        .padding(rowInsets)
-                        Divider().overlay(Palette.hairline)
-                            .padding(.horizontal, LedgerLayout.inset)
-                    }
-                    // A sentinel below the rows, not a task that fires as soon as
-                    // the view opens: each page is read when this row is scrolled
-                    // into view, and appended rows push it down for the next one.
-                    FeedLoadMore { await store.loadFriends() }
-                        .padding(rowInsets)
-                    if store.activity.isEmpty,
-                        store.loadingFriends
-                            || (store.friendFeedPage == 0 && store.friendMessage == nil)
-                    {
-                        FeedSkeleton().padding(rowInsets)
-                    } else if store.activity.isEmpty, store.friendMessage == nil {
-                        ContentUnavailableView {
-                            // The page says which nothing it is showing: a feed
-                            // with no friends to read is not a feed whose friends
-                            // have been quiet, and telling the two apart is what
-                            // says which read to look at.
-                            Label(store.friends.isEmpty ? "No friends yet" : "No friend activity yet",
-                                  systemImage: "person.2")
-                        } description: {
-                            Text(store.friends.isEmpty
-                                 ? "The people you follow on MyAnimeList appear here."
-                                 : "Recent updates from your MyAnimeList friends appear here.")
-                        } actions: {
-                            Button("Refresh") { Task { await store.loadFriends(reset: true) } }
-                        }
-                        .padding(rowInsets)
-                    }
+                Picker("Feed", selection: $section) {
+                    ForEach(FeedSection.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, LedgerLayout.inset)
+                .padding(.vertical, 10)
+                switch section {
+                case .friends:
+                    friendsContent
+                case .news:
+                    newsContent
                 }
             }
         }
@@ -2061,26 +2013,146 @@ struct FriendsScreen: View {
         .navigationTitle("Feed")
         .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .large)
         .toolbar {
-            if store.account != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { Task { await store.loadFriends(reset: true) } } label: {
-                        if store.loadingFriends {
-                            ProgressView()
-                        } else {
-                            Label("Refresh friends feed", systemImage: "arrow.clockwise")
-                        }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { Task { await refresh() } } label: {
+                    if isRefreshing {
+                        ProgressView()
+                    } else {
+                        Label(section == .friends ? "Refresh friends feed" : "Refresh news",
+                              systemImage: "arrow.clockwise")
                     }
-                    .accessibilityLabel("Refresh friends feed")
-                    .disabled(store.loadingFriends)
-                    // The same press and the same shortcut as the list and
-                    // Discover, so the three tabs answer a keyboard alike.
-                    .keyboardShortcut("r", modifiers: .command)
                 }
+                .accessibilityLabel(section == .friends ? "Refresh friends feed" : "Refresh news")
+                .disabled(isRefreshing)
+                // The same press and the same shortcut as the list and
+                // Discover, so the three tabs answer a keyboard alike.
+                .keyboardShortcut("r", modifiers: .command)
             }
         }
         .task(id: store.account?.id) { await store.openFeed() }
+        .task { await store.loadNews() }
         .prefetchingPosters(store.activity) { $0.title.image }
-        .refreshable { await store.loadFriends(reset: true) }
+        .refreshable { await refresh() }
+    }
+
+    /// Friends draws nothing to a signed-out reader: its panel names the way in.
+    @ViewBuilder
+    private var friendsContent: some View {
+        if store.checking {
+            ProgressView("Checking session").padding(rowInsets)
+        } else if store.account == nil {
+            // Signed out, the Feed explains itself in the same panel as
+            // the lists and the Profile, with the way in: it was the one
+            // tab that said it in bare text.
+            VStack(alignment: .leading, spacing: 14) {
+                Text("See what your MyAnimeList friends are watching and reading.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                SignInButton()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .ledgerPanel()
+            .padding(rowInsets)
+        } else {
+            if store.feedStatus.isShowingSavedData, !store.activity.isEmpty {
+                SavedDataNote(savedAt: store.feedStatus.savedAt, message: store.feedStatus.failure,
+                              isBusy: store.loadingFriends) {
+                    await store.loadFriends(reset: true)
+                }
+                .padding(rowInsets)
+            } else if let message = store.friendMessage {
+                LedgerProblem(message: message) { await store.loadFriends(reset: true) }
+                    .padding(rowInsets)
+            }
+            ForEach(store.activity) { item in
+                PreferredTitle(title: store.named(item.title), showsLoadingTitle: false) { title, name in
+                    feedRow(item, title: title, name: name)
+                }
+                .padding(rowInsets)
+                Divider().overlay(Palette.hairline)
+                    .padding(.horizontal, LedgerLayout.inset)
+            }
+            // A sentinel below the rows, not a task that fires as soon as
+            // the view opens: each page is read when this row is scrolled
+            // into view, and appended rows push it down for the next one.
+            FeedLoadMore { await store.loadFriends() }
+                .padding(rowInsets)
+            if store.activity.isEmpty,
+                store.loadingFriends
+                    || (store.friendFeedPage == 0 && store.friendMessage == nil)
+            {
+                FeedSkeleton().padding(rowInsets)
+            } else if store.activity.isEmpty, store.friendMessage == nil {
+                ContentUnavailableView {
+                    // The page says which nothing it is showing: a feed
+                    // with no friends to read is not a feed whose friends
+                    // have been quiet, and telling the two apart is what
+                    // says which read to look at.
+                    Label(store.friends.isEmpty ? "No friends yet" : "No friend activity yet",
+                          systemImage: "person.2")
+                } description: {
+                    Text(store.friends.isEmpty
+                         ? "The people you follow on MyAnimeList appear here."
+                         : "Recent updates from your MyAnimeList friends appear here.")
+                } actions: {
+                    Button("Refresh") { Task { await store.loadFriends(reset: true) } }
+                }
+                .padding(rowInsets)
+            }
+        }
+    }
+
+    /// MyAnimeList's news, which the official app's home feed draws: the page
+    /// is public, so the tab is the same signed in or out. Each article names
+    /// its category, its title, its time, who posted it and its comments.
+    @ViewBuilder
+    private var newsContent: some View {
+        if store.news.isEmpty, store.loadingNews || (store.newsPages == 0 && store.newsMessage == nil) {
+            NewsSkeleton().padding(rowInsets)
+        } else if store.news.isEmpty, let message = store.newsMessage {
+            LedgerProblem(message: message) { await store.loadNews(reset: true, refresh: true) }
+                .padding(rowInsets)
+        } else if store.news.isEmpty {
+            LedgerEmpty(
+                title: "No news yet",
+                symbol: "newspaper",
+                message: "MyAnimeList's news appears here."
+            ) {
+                Button("Refresh") { Task { await store.loadNews(reset: true, refresh: true) } }
+            }
+            .padding(rowInsets)
+        } else {
+            if let message = store.newsMessage {
+                LedgerProblem(message: message) {
+                    await store.loadNews(reset: true, refresh: true)
+                }
+                .padding(rowInsets)
+            }
+            ForEach(store.news) { item in
+                newsRow(item).padding(rowInsets)
+                Divider().overlay(Palette.hairline)
+                    .padding(.horizontal, LedgerLayout.inset)
+            }
+            if store.newsMore {
+                NewsLoadMore { await store.loadNews() }.padding(rowInsets)
+            }
+        }
+    }
+
+    private var isRefreshing: Bool {
+        section == .friends ? store.loadingFriends : store.loadingNews
+    }
+
+    private func refresh() async {
+        switch section {
+        case .friends:
+            guard store.account != nil else { return }
+            await store.loadFriends(reset: true)
+        case .news:
+            await store.loadNews(reset: true, refresh: true)
+        }
     }
 
     private var rowInsets: EdgeInsets {
@@ -2131,6 +2203,260 @@ struct FriendsScreen: View {
         }
     }
 
+    /// A news row as the official app draws its home feed: the first category
+    /// in the accent, the title, the time, who posted it and the comments, and
+    /// the other categories as chips under them. Tapping it opens the article
+    /// in the app, with the page itself one press away in its bar.
+    private func newsRow(_ item: NewsItem) -> some View {
+        NavigationLink(value: NewsArticleRoute(item: item)) {
+            HStack(alignment: .top, spacing: 12) {
+                Art(url: item.image, symbol: "newspaper")
+                    .frame(width: 64, height: 64)
+                    .clipShape(.rect(cornerRadius: LedgerLayout.rowRadius))
+                VStack(alignment: .leading, spacing: 4) {
+                    if let tag = item.tags.first {
+                        Text(tag.uppercased())
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tint)
+                    }
+                    Text(item.title)
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    let caption = newsMeta(item)
+                    if !caption.isEmpty {
+                        Text(caption)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if item.tags.count > 1 {
+                        FlowLayout {
+                            ForEach(item.tags.dropFirst(), id: \.self) { tag in
+                                Text(tag)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .overlay { Capsule().strokeBorder(Palette.hairline) }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LedgerTileButtonStyle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func newsMeta(_ item: NewsItem) -> String {
+        var parts: [String] = []
+        if !item.time.isEmpty { parts.append(item.time) }
+        if let author = item.author, !author.isEmpty { parts.append("by \(author)") }
+        if !item.comments.isEmpty { parts.append(item.comments) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// The two lists the Feed tab holds: the reader's friends' activity, and
+/// MyAnimeList's news, which the official app opens its home feed on.
+private enum FeedSection: String, CaseIterable, Identifiable {
+    case friends
+    case news
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .friends: "Friends"
+        case .news: "News"
+        }
+    }
+}
+
+/// News rows before the first page of MyAnimeList's news answers.
+private struct NewsSkeleton: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<4, id: \.self) { index in
+                if index > 0 { Divider().overlay(Palette.hairline) }
+                HStack(alignment: .top, spacing: 12) {
+                    SkeletonBlock(height: 64, width: 64, radius: 7)
+                    VStack(alignment: .leading, spacing: 7) {
+                        SkeletonBlock(height: 10, width: 70)
+                        SkeletonBlock(height: 14, width: 220)
+                        SkeletonBlock(height: 14, width: 150)
+                        SkeletonBlock(height: 11, width: 110)
+                    }
+                    .padding(.top, 2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, LedgerLayout.inset)
+                .padding(.vertical, 10)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading news")
+    }
+}
+
+/// The News tab's bottom sentinel: the next page is asked for when the reader
+/// scrolls to its row, one request per page counter.
+private struct NewsLoadMore: View {
+    let load: () async -> Void
+    @Environment(Store.self) private var store
+    @State private var requested: Int?
+
+    var body: some View {
+        ProgressView("Loading news")
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .opacity(store.newsMore ? 1 : 0)
+            .onAppear {
+                let page = store.newsPages
+                guard store.newsMore, requested != page else { return }
+                requested = page
+                Task { await load() }
+            }
+            .accessibilityLabel("Loading more news")
+    }
+}
+
+/// A news article, read in the app: the title, when it was posted and who wrote
+/// it, its categories, and the body the page carries — the paragraphs with the
+/// links and the italics they write, the pictures it draws and a video it
+/// embeds. The page itself opens outside the app from the bar, so the reader
+/// can still reach the comments the page writes around its body.
+struct NewsArticleScreen: View {
+    @Environment(Store.self) private var store
+    let item: NewsItem
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                header
+                Divider().overlay(Palette.hairline)
+                bodyContent
+            }
+            .padding(.horizontal, LedgerLayout.inset)
+            .padding(.vertical, 14)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Palette.background.ignoresSafeArea())
+        .navigationTitle(item.tags.first ?? "News")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Link(destination: item.url) {
+                    Image(systemName: "safari")
+                }
+                .accessibilityLabel("Open the article on MyAnimeList")
+            }
+        }
+        .task { await store.loadNewsBody(item) }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let tag = item.tags.first {
+                Text(tag.uppercased())
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tint)
+            }
+            Text(item.title)
+                .font(.title2.bold())
+                .fixedSize(horizontal: false, vertical: true)
+            Text(meta)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if item.tags.count > 1 {
+                FlowLayout {
+                    ForEach(item.tags.dropFirst(), id: \.self) { tag in
+                        Text(tag)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .overlay { Capsule().strokeBorder(Palette.hairline) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var meta: String {
+        var parts: [String] = []
+        if !item.time.isEmpty { parts.append(item.time) }
+        if let author = item.author, !author.isEmpty { parts.append("by \(author)") }
+        if !item.comments.isEmpty { parts.append(item.comments) }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private var bodyContent: some View {
+        if let blocks = store.newsBodies[item.id] {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .text(let html):
+                    Text(NewsMarkup.attributed(html))
+                        .font(.body)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                case .image(let url):
+                    Rectangle()
+                        .fill(Palette.surface)
+                        .aspectRatio(16 / 9, contentMode: .fit)
+                        .overlay { Art(url: url, symbol: "photo") }
+                        .clipShape(.rect(cornerRadius: LedgerLayout.panelRadius))
+                case .video(let url):
+                    videoCard(url)
+                }
+            }
+        } else if let message = store.newsBodyMessages[item.id] {
+            LedgerProblem(message: message) { await store.loadNewsBody(item) }
+        } else {
+            VStack(spacing: 10) {
+                SkeletonBlock(height: 14, width: 320)
+                SkeletonBlock(height: 14, width: 300)
+                SkeletonBlock(height: 14, width: 260)
+                SkeletonBlock(height: 180, width: 300, radius: 12)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading article")
+        }
+    }
+
+    /// A video the article embeds: its address is YouTube's embed page, so it
+    /// opens the way every other link in the app opens rather than playing
+    /// behind the reader's back.
+    private func videoCard(_ url: URL) -> some View {
+        Link(destination: url) {
+            HStack(spacing: 12) {
+                Image(systemName: "play.rectangle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.tint)
+                Text("Watch the video")
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .background(Palette.heroTint, in: .rect(cornerRadius: LedgerLayout.panelRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: LedgerLayout.panelRadius, style: .continuous)
+                    .strokeBorder(Palette.hairline)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LedgerTileButtonStyle())
+    }
 }
 
 /// First-load placeholders so a list paints its shape instead of a spinner.

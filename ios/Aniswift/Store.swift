@@ -39,6 +39,21 @@ final class Store {
     private var historyCursors: [FriendHistoryCursor] = []
     private(set) var profileStatuses: [String: PublicDataStatus] = [:]
     private(set) var feedStatus = PublicDataStatus()
+    /// MyAnimeList's news feed, which the Feed's News tab draws: the first
+    /// page, and each page after it as the scroll reaches the sentinel. The
+    /// page is public, so the news is drawn with or without an account.
+    private(set) var news: [NewsItem] = []
+    private(set) var newsPages = 0
+    private(set) var newsMore = false
+    var newsMessage: String?
+    var loadingNews = false
+    /// The article bodies read this session, by the article's id: a page keeps
+    /// its body, so coming back to an article draws it at once.
+    private(set) var newsBodies: [Int: [NewsBlock]] = [:]
+    /// Why an article's body could not be read, so its page says so and offers
+    /// a retry rather than a blank page.
+    private(set) var newsBodyMessages: [Int: String] = [:]
+    private(set) var loadingNewsBody: Int?
 
     /// Set when a page of the feed could not be read, so the feed stops asking
     /// for a page that will not arrive until the reader refreshes it.
@@ -890,6 +905,51 @@ final class Store {
             return
         }
         await loadFriends(reset: true, userInitiated: false)
+    }
+
+    /// Loads a page of MyAnimeList's news: the first page for a reset, and the
+    /// next page for a scroll to the sentinel. A page that fails keeps the
+    /// articles already drawn and says why above them; a first page that fails
+    /// is drawn as the one problem panel.
+    func loadNews(reset: Bool = false, refresh: Bool = false) async {
+        guard !loadingNews else { return }
+        loadingNews = true
+        defer { loadingNews = false }
+        let page = reset ? 1 : newsPages + 1
+        do {
+            let result = try await api.newsPage(page, refresh: refresh)
+            guard !Task.isCancelled else { return }
+            newsPages = page
+            newsMore = result.more
+            news = reset ? result.items : uniqueNews(news + result.items)
+            newsMessage = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            newsMessage = plainMessage(error, fallback: "Could not load the news.")
+        }
+    }
+
+    private func uniqueNews(_ items: [NewsItem]) -> [NewsItem] {
+        var seen = Set<Int>()
+        return items.filter { seen.insert($0.id).inserted }
+    }
+
+    /// Reads the body of one news article, once: the page keeps it, so the
+    /// article opens at once when the reader comes back to it. A body that
+    /// could not be read leaves the article with the reason and a retry.
+    func loadNewsBody(_ item: NewsItem) async {
+        guard newsBodies[item.id] == nil, loadingNewsBody != item.id else { return }
+        loadingNewsBody = item.id
+        defer { if loadingNewsBody == item.id { loadingNewsBody = nil } }
+        do {
+            let blocks = try await api.newsBody(item.id)
+            guard !Task.isCancelled else { return }
+            newsBodies[item.id] = blocks
+            newsBodyMessages[item.id] = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            newsBodyMessages[item.id] = plainMessage(error, fallback: "Could not load the article.")
+        }
     }
 
     private func loadFriends(reset: Bool, userInitiated: Bool) async {

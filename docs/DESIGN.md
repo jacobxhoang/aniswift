@@ -117,6 +117,12 @@ An empty state is the system's `ContentUnavailableView`, drawn through `LedgerEm
 the same way: what is missing, one line of why, and the step out of it (the catalog, the search cleared, Clear
 Filters). A signed-out tab is a different thing and always wears the panel.
 
+A Lock Screen widget is an accessory family, and the system draws it in vibrant mode: its layouts take
+`.foregroundStyle(.primary)` and `.secondary` only, none of the card's colours, and no button — the **+1** is a
+Home Screen control. It reads what the card already has: the newest title's progress as a ring, the next
+episode's countdown in days over a week, or the anime and manga counts, in a progress ring, two lines, or one
+line beside the clock.
+
 ## Interaction
 
 - A press is a small scale and a dim with no layout shift, and none of it under Reduce Motion.

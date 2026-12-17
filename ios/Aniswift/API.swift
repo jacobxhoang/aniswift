@@ -182,6 +182,13 @@ protocol APIClient: AnyObject {
     func myMangaStats() async throws -> ProfileStats?
     /// A profile's statistics, read from the page MyAnimeList serves.
     func profileStatistics(for name: String) async throws -> ProfileStats
+    /// MyAnimeList's news feed, read from its news page: a page at a time,
+    /// each article carrying the tags, the picture, the poster and the comments.
+    func newsPage(_ page: Int, refresh: Bool) async throws -> (items: [NewsItem], more: Bool)
+    /// The blocks of a news article's body, read from the page MyAnimeList
+    /// serves: the paragraphs with the links and italics they write, the
+    /// pictures it draws and a video it embeds.
+    func newsBody(_ id: Int) async throws -> [NewsBlock]
     /// A profile's friends, read from the Jikan v4 mirror and, when it does not
     /// answer, from the friends page MyAnimeList serves.
     func profileFriends(for name: String) async throws -> [Friend]
@@ -1290,6 +1297,23 @@ final class API: APIClient {
         return stats
     }
 
+    /// The first match of a pattern in a page's text, as its first group.
+    nonisolated static func first(_ pattern: String, in text: String) -> String? {
+        all(pattern, in: text).first?.first
+    }
+
+    /// Every match of a pattern in a page's text, each as its groups.
+    nonisolated static func all(_ pattern: String, in text: String) -> [[String]] {
+        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+        else { return [] }
+        let whole = NSRange(text.startIndex..., in: text)
+        return expression.matches(in: text, range: whole).compactMap { match in
+            (1..<match.numberOfRanges).compactMap { index in
+                Range(match.range(at: index), in: text).map { String(text[$0]) }
+            }
+        }
+    }
+
     /// The account's own manga totals, counted from its own manga list: every
     /// entry names its status and its chapters, so the counts, the chapters
     /// read, the volumes and the mean are the account's own figures.
@@ -1337,6 +1361,154 @@ final class API: APIClient {
             days: nil, progress: chapters, volumes: volumes)
         return ProfileStats(animeCount: nil, mangaCount: entries.count, daysWatched: nil,
                             chaptersRead: chapters, animeDetails: nil, mangaDetails: manga)
+    }
+
+    /// MyAnimeList's news feed, read from its news page: a public page, so it
+    /// needs nothing of the account. Twenty articles a page, and the page's own
+    /// pagination names the last page it reaches, so a page read before it
+    /// still offers the next one.
+    func newsPage(_ page: Int, refresh: Bool) async throws -> (items: [NewsItem], more: Bool) {
+        guard let url = URL(string: page <= 1
+            ? "https://myanimelist.net/news"
+            : "https://myanimelist.net/news?p=\(page)")
+        else { throw APIError(status: 0, message: "The news page cannot be read.") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let html = String(data: data, encoding: .utf8)
+        else {
+            throw APIError(status: (response as? HTTPURLResponse)?.statusCode ?? 0,
+                           message: "The news page could not be read from MyAnimeList.")
+        }
+        let items = NewsPage.items(in: html)
+        guard !items.isEmpty else {
+            throw APIError(status: 0, message: "The news page carried no articles.")
+        }
+        return (items, NewsPage.offersPage(after: page, in: html))
+    }
+
+    /// The blocks of a news article's body, read from the page MyAnimeList
+    /// serves: the paragraphs with the links and the italics they write, the
+    /// pictures it draws and a video it embeds. A page that carries no body is
+    /// a failed read rather than an empty article.
+    func newsBody(_ id: Int) async throws -> [NewsBlock] {
+        guard let url = URL(string: "https://myanimelist.net/news/\(id)") else {
+            throw APIError(status: 0, message: "The article cannot be read.")
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.setValue(Self.browserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let html = String(data: data, encoding: .utf8)
+        else {
+            throw APIError(status: (response as? HTTPURLResponse)?.statusCode ?? 0,
+                           message: "The article could not be read from MyAnimeList.")
+        }
+        let blocks = NewsPage.body(in: html)
+        guard !blocks.isEmpty else {
+            throw APIError(status: 0, message: "The article carried nothing to read.")
+        }
+        return blocks
+    }
+
+    /// The news MyAnimeList's news page carries: one block for each article,
+    /// with the address it opens, the picture beside its title, the categories
+    /// it is filed under and the line of when, by whom and its comments.
+    private enum NewsPage {
+        static func items(in html: String) -> [NewsItem] {
+            let blocks = html.components(separatedBy: "<div class=\"box-unit3\">").dropFirst()
+            return blocks.compactMap { block in
+                guard let href = first(#"class="box-unit3-btn di-box" href="([^"]+)""#, in: block),
+                      let id = href.split(separator: "/").last.flatMap({ Int($0) }),
+                      let url = URL(string: href),
+                      let title = first(#"<li class="title">(.*?)</li>"#, in: block)
+                else { return nil }
+                let image = first(#"<img[^>]*?data-src="([^"]+)""#, in: block)
+                    .flatMap(URL.init(string:))
+                let tags = all(#"<span class="tag tag-color\d+">([^<]*)</span>"#, in: block)
+                    .compactMap { $0.first }
+                    .map(decoded)
+                let line = first(#"<li class="update">(.*?)</li>"#, in: block) ?? ""
+                let time = first(#"<span class="di-ib pr4">([^<]*)</span>"#, in: line) ?? ""
+                let author = first(#"<span class="di-ib pr12">by ([^<]*)</span>"#, in: line)
+                    .map(decoded)
+                let comments = first(#"<span class="di-b comment">([^<]*)</span>"#, in: line) ?? ""
+                return NewsItem(
+                    id: id, title: decoded(title), image: image, tags: tags, time: time,
+                    author: author, comments: comments, url: url)
+            }
+        }
+
+        /// Whether a page after this one is offered: the page's own pagination
+        /// names the last page its links reach.
+        static func offersPage(after page: Int, in html: String) -> Bool {
+            let pages = all(#"href="https://myanimelist\.net/news\?p=(\d+)""#, in: html)
+                .compactMap { $0.first.flatMap(Int.init) }
+            return (pages.max() ?? page) > page
+        }
+
+        /// The blocks of an article's body: the page writes its text with line
+        /// breaks between the paragraphs, one picture tag and a video it embeds
+        /// with its closing tag — each is one block, in the order they are read.
+        static func body(in html: String) -> [NewsBlock] {
+            guard let open = html.range(of: "news-content-body") else { return [] }
+            let rest = html[open.upperBound...]
+            guard let start = rest.range(of: ">") else { return [] }
+            let after = rest[start.upperBound...]
+            let end = after.range(of: "<div class=\"sns-unit")
+            let content = String(after[..<(end?.lowerBound ?? after.endIndex)])
+            var blocks: [NewsBlock] = []
+            var remaining = content
+            let markers = [
+                #"<iframe[^>]*src="([^"]*youtube[^"]*)"[^>]*>[\s\S]*?</iframe>"#,
+                #"<img[^>]*src="([^"]+)"[^>]*>"#,
+            ]
+            while true {
+                let found = markers.compactMap { marker -> (marker: String, range: Range<String.Index>)? in
+                    guard let range = remaining.range(of: marker, options: .regularExpression)
+                    else { return nil }
+                    return (marker, range)
+                }.min { $0.range.lowerBound < $1.range.lowerBound }
+                let text = found.map { String(remaining[..<$0.range.lowerBound]) } ?? remaining
+                blocks += paragraphs(in: text)
+                guard let found else { break }
+                let matched = String(remaining[found.range])
+                let address = first(found.marker, in: matched).flatMap(URL.init(string:))
+                if let address {
+                    blocks.append(found.marker.contains("iframe") ? .video(address) : .image(address))
+                }
+                remaining = String(remaining[found.range.upperBound...])
+            }
+            return blocks
+        }
+
+        /// The paragraphs of the body text: each line break the page writes
+        /// ends one, so a list of names keeps its lines rather than running
+        /// together into one paragraph.
+        private static func paragraphs(in text: String) -> [NewsBlock] {
+            text.replacingOccurrences(of: "<br />", with: "<br>")
+                .replacingOccurrences(of: "<br/>", with: "<br>")
+                .components(separatedBy: "<br>")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .map { NewsBlock.text($0) }
+        }
+
+        /// The text as a reader reads it, with the entities an HTML element
+        /// writes turned back into characters.
+        private static func decoded(_ text: String) -> String {
+            var value = text
+            for (entity, mark) in [
+                ("&#039;", "'"), ("&#39;", "'"), ("&quot;", "\""), ("&lt;", "<"), ("&gt;", ">"),
+                ("&amp;", "&"),
+            ] {
+                value = value.replacingOccurrences(of: entity, with: mark)
+            }
+            return value
+        }
     }
 
     /// The recent activity each public list gave, so the feed's rows are read
@@ -1697,21 +1869,6 @@ final class API: APIClient {
 
         private static func decimal(_ pattern: String, in block: String) -> Double? {
             first(pattern, in: block).flatMap { Double($0.replacingOccurrences(of: ",", with: "")) }
-        }
-
-        private static func first(_ pattern: String, in text: String) -> String? {
-            all(pattern, in: text).first?.first
-        }
-
-        private static func all(_ pattern: String, in text: String) -> [[String]] {
-            guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
-            else { return [] }
-            let whole = NSRange(text.startIndex..., in: text)
-            return expression.matches(in: text, range: whole).compactMap { match in
-                (1..<match.numberOfRanges).compactMap { index in
-                    Range(match.range(at: index), in: text).map { String(text[$0]) }
-                }
-            }
         }
     }
 

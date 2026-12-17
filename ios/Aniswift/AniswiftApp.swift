@@ -293,6 +293,9 @@ struct AniswiftApp: App {    @State private var store = Store()
                 .navigationDestination(for: FriendMediaRoute.self) {
                     FriendMediaListScreen(friend: $0.friend, kind: $0.kind)
                 }
+                .navigationDestination(for: NewsArticleRoute.self) {
+                    NewsArticleScreen(item: $0.item)
+                }
                 .navigationDestination(for: CatalogBrowserRoute.self) { _ in CatalogBrowser() }
                 .navigationDestination(for: CatalogResultsRoute.self) { route in
                     PosterResults(name: route.name, shelf: route.shelf, query: route.query, kind: route.kind)

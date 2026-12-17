@@ -792,3 +792,191 @@ struct CustomListsRoute: Hashable {}
 struct CustomListRoute: Hashable {
     let list: CustomTitleList
 }
+
+
+
+/// A row of MyAnimeList's news feed: the article or topic, the categories it
+/// is filed under, its picture, when it was posted, who posted it and how many
+/// comments it has.
+struct NewsItem: Identifiable, Hashable, Codable {
+    let id: Int
+    let title: String
+    let image: URL?
+    let tags: [String]
+    let time: String
+    let author: String?
+    let comments: String
+    let url: URL
+}
+
+
+
+/// One block of a news article, as MyAnimeList's page carries it: a paragraph
+/// of text — its markup kept, so the links and the italics it writes are drawn —
+/// a picture, or a video the page embeds.
+enum NewsBlock: Hashable {
+    case text(String)
+    case image(URL)
+    case video(URL)
+}
+
+/// A news paragraph's markup read as styled text. The page writes only a few
+/// tags — anchors, italics, bold, underlines and plain spans — so the text is
+/// styled here rather than through the system's HTML importer, which spins up
+/// a web view and runs the main run loop: called while a view's body is drawn,
+/// it crashed the app as soon as the article's paragraphs arrived.
+enum NewsMarkup {
+    /// The paragraph as a reader reads it: the anchors become links, the
+    /// italics and bold become emphasis, and every other tag is dropped.
+    static func attributed(_ html: String) -> AttributedString {
+        var result = AttributedString()
+        var link: URL?
+        var italic = 0
+        var bold = 0
+        var cursor = html.startIndex
+        while cursor < html.endIndex {
+            guard let open = html[cursor...].firstIndex(of: "<"),
+                let close = html[open...].firstIndex(of: ">")
+            else {
+                append(html[cursor...], link: link, italic: italic, bold: bold, to: &result)
+                break
+            }
+            if open > cursor {
+                append(html[cursor..<open], link: link, italic: italic, bold: bold, to: &result)
+            }
+            let tag = html[html.index(after: open)..<close]
+            if tag.hasPrefix("/") {
+                switch name(tag.dropFirst()) {
+                case "a": link = nil
+                case "i", "em": italic = max(italic - 1, 0)
+                case "b", "strong": bold = max(bold - 1, 0)
+                default: break
+                }
+            } else {
+                switch name(tag) {
+                case "a": link = address(in: tag)
+                case "i", "em": italic += 1
+                case "b", "strong": bold += 1
+                default: break
+                }
+            }
+            cursor = html.index(after: close)
+        }
+        return result
+    }
+
+    /// One run of the paragraph's text, with the link and the emphasis the
+    /// tags around it wrote, and the entities turned back into characters.
+    private static func append(
+        _ raw: Substring, link: URL?, italic: Int, bold: Int, to result: inout AttributedString
+    ) {
+        let text = decoded(String(raw))
+        guard !text.isEmpty else { return }
+        var part = AttributedString(text)
+        if let link { part.link = link }
+        if italic > 0 || bold > 0 {
+            var intent: InlinePresentationIntent = []
+            if italic > 0 { intent.insert(.emphasized) }
+            if bold > 0 { intent.insert(.stronglyEmphasized) }
+            part.inlinePresentationIntent = intent
+        }
+        result += part
+    }
+
+    /// The tag's name, without its attributes: `a href="…"` is an anchor.
+    private static func name(_ tag: Substring) -> String {
+        String(tag.prefix { $0.isLetter || $0.isNumber }).lowercased()
+    }
+
+    /// The address an anchor names, read from the `href` attribute: a link
+    /// without a scheme is left as text rather than offered as a dead link.
+    private static func address(in tag: Substring) -> URL? {
+        guard let found = tag.range(of: "href", options: .caseInsensitive),
+            let equals = tag[found.upperBound...].firstIndex(of: "=")
+        else { return nil }
+        let after = tag[equals...].dropFirst()
+        guard let quote = after.firstIndex(where: { $0 == "\"" || $0 == "'" }) else { return nil }
+        let value = after[after.index(after: quote)...]
+        guard let end = value.firstIndex(of: after[quote]) else { return nil }
+        let raw = decoded(String(value[..<end]))
+        guard let url = URL(string: raw), url.scheme != nil else { return nil }
+        return url
+    }
+
+    /// The text with the entities an HTML paragraph writes turned back into
+    /// the characters they stand for: the named ones the page uses, and a
+    /// numeric one by its code. Anything else stays as it was written.
+    private static func decoded(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        var result = ""
+        result.reserveCapacity(text.count)
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            guard text[cursor] == "&", let end = text[cursor...].firstIndex(of: ";"),
+                text.distance(from: cursor, to: end) <= 10
+            else {
+                result.append(text[cursor])
+                cursor = text.index(after: cursor)
+                continue
+            }
+            let body = text[text.index(after: cursor)..<end]
+            guard let mark = mark(for: body) else {
+                result.append(text[cursor])
+                cursor = text.index(after: cursor)
+                continue
+            }
+            result += mark
+            cursor = text.index(after: end)
+        }
+        return result
+    }
+
+    /// The character an entity stands for, by name or by code, or nothing
+    /// when the page wrote something that is not one.
+    private static func mark(for body: Substring) -> String? {
+        if body.hasPrefix("#") {
+            let digits = body.dropFirst()
+            let code: UInt32?
+            if digits.hasPrefix("x") || digits.hasPrefix("X") {
+                code = UInt32(digits.dropFirst(), radix: 16)
+            } else {
+                code = UInt32(digits)
+            }
+            return code.flatMap(Unicode.Scalar.init).map { String(Character($0)) }
+        }
+        return named[String(body)]
+    }
+
+    /// The named entities MyAnimeList's news paragraphs write.
+    private static let named = [
+        "amp": "&", "quot": "\"", "apos": "'", "lt": "<", "gt": ">", "nbsp": "\u{00A0}",
+        "hellip": "…", "mdash": "—", "ndash": "–", "middot": "·",
+        "lsquo": "‘", "rsquo": "’", "ldquo": "“", "rdquo": "”",
+        "copy": "©", "reg": "®", "trade": "™", "deg": "°", "times": "×",
+        "aacute": "á", "agrave": "à", "acirc": "â", "auml": "ä", "atilde": "ã",
+        "eacute": "é", "egrave": "è", "ecirc": "ê", "euml": "ë",
+        "iacute": "í", "igrave": "ì", "icirc": "î", "iuml": "ï",
+        "oacute": "ó", "ograve": "ò", "ocirc": "ô", "ouml": "ö", "otilde": "õ",
+        "uacute": "ú", "ugrave": "ù", "ucirc": "û", "uuml": "ü", "ntilde": "ñ",
+    ]
+}
+
+/// A news article as its page carries it: the title, when it was posted and who
+/// wrote it, its categories, the blocks of its body, and the address it opens
+/// outside the app when the reader asks for the page itself.
+struct NewsArticle: Hashable {
+    let id: Int
+    let title: String
+    let time: String
+    let author: String?
+    let comments: String
+    let tags: [String]
+    let body: [NewsBlock]
+    let url: URL
+}
+
+/// The article a Feed row opens, with the row it was tapped on so the page draws
+/// the title at once rather than a blank bar while the body is read.
+struct NewsArticleRoute: Hashable {
+    let item: NewsItem
+}
