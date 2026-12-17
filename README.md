@@ -22,7 +22,10 @@ its own.
   older entries (with native friend profiles: statistics, favorites, recent activity and the friend's own friends),
   and MyAnimeList's **News**, the list the official app opens its home feed on — each article with its categories,
   its picture, its time, who posted it and its comment count; a row opens the article in the app, its text, pictures
-  and video card read from the page, with the page itself a Safari tap away for its comments.
+  and video read from the page — a MyAnimeList link in the text opens its own page in the app, a picture opens
+  full screen, and the video plays in the app — with the page itself a Safari tap away for its comments.
+  Signed in, the same list also carries the chapter and episode discussion topics the official app draws,
+  newest first with the articles.
 - **Profile** — account statistics, friends, public favorites (anime, manga, characters and people), custom
   lists, and a share link to the MyAnimeList profile.
 - **Home Screen and Lock Screen widgets** — **Last Updated Anime** and **Last Updated Manga**, a medium card

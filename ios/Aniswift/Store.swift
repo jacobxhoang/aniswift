@@ -54,6 +54,15 @@ final class Store {
     /// a retry rather than a blank page.
     private(set) var newsBodyMessages: [Int: String] = [:]
     private(set) var loadingNewsBody: Int?
+    /// MyAnimeList's recent forum topics, which the News tab draws under the
+    /// articles while the reader is signed in: the chapter and episode
+    /// discussions the official app draws in its home feed. The list is read
+    /// with the account's token, so a visitor sees the news alone.
+    private(set) var newsTopics: [NewsTopic] = []
+    /// The work each discussion is about, by the subject the topic's title
+    /// opens with, so a topic draws its poster and score from the catalog once.
+    private(set) var newsTopicTitles: [String: Title] = [:]
+    private(set) var loadingNewsTopics = false
 
     /// Set when a page of the feed could not be read, so the feed stops asking
     /// for a page that will not arrive until the reader refreshes it.
@@ -950,6 +959,76 @@ final class Store {
             guard !Task.isCancelled else { return }
             newsBodyMessages[item.id] = plainMessage(error, fallback: "Could not load the article.")
         }
+    }
+
+    /// Reads MyAnimeList's recent forum topics, the chapter and episode
+    /// discussions the official app draws in its news feed, while the reader
+    /// is signed in: a visitor cannot read them, so signing out drops them
+    /// and leaves the news list as it was.
+    func loadNewsTopics() async {
+        guard account != nil else {
+            newsTopics = []
+            return
+        }
+        guard !loadingNewsTopics else { return }
+        loadingNewsTopics = true
+        defer { loadingNewsTopics = false }
+        do {
+            let topics = try await api.forumTopics()
+            guard !Task.isCancelled else { return }
+            newsTopics = topics
+        } catch {
+            // A token that cannot read the forum, or a request that failed,
+            // leaves the news list as it was rather than drawing a failure
+            // over the articles it already shows.
+            guard !Task.isCancelled else { return }
+            newsTopics = []
+        }
+    }
+
+    /// The work a chapter or an episode discussion is about: the reader's own
+    /// list row when it holds one, or the catalog's answer once the subject
+    /// the topic's title opens with is looked up.
+    func newsTopicTitle(_ topic: NewsTopic) -> Title? {
+        guard let kind = topic.kind else { return nil }
+        if let title = newsTopicTitles[topic.subject.lowercased()] { return title }
+        return lists[kind]?.first { matches(subject: topic.subject, title: $0.title) }?.title
+    }
+
+    /// Looks the work a discussion is about up in the catalog, once: the
+    /// topic draws the work's poster and score the way the catalog answers
+    /// for it.
+    func loadNewsTopicTitle(_ topic: NewsTopic) async {
+        guard account != nil, let kind = topic.kind else { return }
+        let key = topic.subject.lowercased()
+        guard newsTopicTitles[key] == nil else { return }
+        if lists[kind]?.contains(where: { matches(subject: topic.subject, title: $0.title) }) == true {
+            return
+        }
+        do {
+            let result = try await api.catalog(kind.rawValue, [
+                URLQueryItem(name: "q", value: topic.subject),
+                URLQueryItem(name: "limit", value: "1"),
+            ], refresh: false)
+            guard !Task.isCancelled else { return }
+            let title = catalogPage(result, kind: kind).items.first {
+                matches(subject: topic.subject, title: $0)
+            }
+            if let title { newsTopicTitles[key] = title }
+        } catch {
+            // A lookup that fails leaves the topic's own glyph; the row is
+            // still there to open on MyAnimeList.
+        }
+    }
+
+    /// Whether a title is the work a topic's subject names, in any of the
+    /// names the title carries: the discussion titles are written in the
+    /// title's own name, so the two are compared in lower case.
+    private func matches(subject: String, title: Title) -> Bool {
+        let wanted = subject.lowercased()
+        return [title.name, title.original, title.englishName, title.japaneseName]
+            .compactMap { $0?.lowercased() }
+            .contains(wanted)
     }
 
     private func loadFriends(reset: Bool, userInitiated: Bool) async {

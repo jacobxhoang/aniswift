@@ -189,6 +189,10 @@ protocol APIClient: AnyObject {
     /// serves: the paragraphs with the links and italics they write, the
     /// pictures it draws and a video it embeds.
     func newsBody(_ id: Int) async throws -> [NewsBlock]
+    /// MyAnimeList's recent forum topics — the chapter and episode
+    /// discussions its official app draws in its news feed — read with the
+    /// account's token, so a visitor sees none of them.
+    func forumTopics() async throws -> [NewsTopic]
     /// A profile's friends, read from the Jikan v4 mirror and, when it does not
     /// answer, from the friends page MyAnimeList serves.
     func profileFriends(for name: String) async throws -> [Friend]
@@ -1412,6 +1416,45 @@ final class API: APIClient {
             throw APIError(status: 0, message: "The article carried nothing to read.")
         }
         return blocks
+    }
+
+    /// MyAnimeList's recent forum topics, the chapter and episode discussions
+    /// the official app draws in its news feed. The list is read with the
+    /// account's token but outside the queue the list edits and the friends
+    /// feed keep, and without renewing the session: a forum list that fails
+    /// must neither hold up the friends feed nor sign an expired session out,
+    /// so it simply answers nothing until the next read.
+    func forumTopics() async throws -> [NewsTopic] {
+        guard let session = malSession, session.expiresAt.timeIntervalSinceNow > 0 else {
+            throw APIError(status: 401, message: "Sign in with MyAnimeList to read the forum.")
+        }
+        var entries: [Fields]
+        do {
+            entries = try await topicEntries(accessToken: session.accessToken, query: nil)
+        } catch {
+            try Task.checkCancellation()
+            // The list may ask for a term before it answers: the chapter and
+            // episode discussions all carry "Discussion" in their titles.
+            entries = try await topicEntries(accessToken: session.accessToken, query: "Discussion")
+        }
+        return entries.compactMap(NewsTopic.init).filter(\.isDiscussion)
+    }
+
+    /// One page of the recent topics list, by its term when the list asks
+    /// for one, read with the token the session holds.
+    private func topicEntries(accessToken: String, query: String?) async throws -> [Fields] {
+        var params = [
+            URLQueryItem(name: "sort", value: "recent"),
+            URLQueryItem(name: "limit", value: "100"),
+        ]
+        if let query { params.append(URLQueryItem(name: "q", value: query)) }
+        let url = Self.url(Self.mal, "forum/topics", params)
+        let fields = try await sendMAL(url, accessToken: accessToken)
+        guard let fields else {
+            throw APIError(status: 0, message: "MyAnimeList returned no topics.")
+        }
+        let entries: [Fields] = fields.read("data") ?? []
+        return entries
     }
 
     /// The news MyAnimeList's news page carries: one block for each article,

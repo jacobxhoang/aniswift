@@ -1984,6 +1984,7 @@ struct CatalogBrowser: View {
 struct FriendsScreen: View {
     @Environment(Store.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.openURL) private var openURL
     /// Which of the Feed's two lists is drawn: the reader's friends, or
     /// MyAnimeList's news, which the official app opens its home feed on.
     @State private var section = FeedSection.friends
@@ -2006,6 +2007,11 @@ struct FriendsScreen: View {
                     friendsContent
                 case .news:
                     newsContent
+                        // The discussions are read with the account's token
+                        // and drawn in the News tab alone, so they are asked
+                        // for when that tab is shown and never while the
+                        // friends feed loads.
+                        .task(id: store.account?.id) { await store.loadNewsTopics() }
                 }
             }
         }
@@ -2107,14 +2113,18 @@ struct FriendsScreen: View {
     /// MyAnimeList's news, which the official app's home feed draws: the page
     /// is public, so the tab is the same signed in or out. Each article names
     /// its category, its title, its time, who posted it and its comments.
+    /// Signed in, the chapter and episode discussions the recent topics list
+    /// carries are drawn in the same list, newest first, the way the official
+    /// app mixes them.
     @ViewBuilder
     private var newsContent: some View {
-        if store.news.isEmpty, store.loadingNews || (store.newsPages == 0 && store.newsMessage == nil) {
+        let entries = newsEntries
+        if entries.isEmpty, store.loadingNews || (store.newsPages == 0 && store.newsMessage == nil) {
             NewsSkeleton().padding(rowInsets)
-        } else if store.news.isEmpty, let message = store.newsMessage {
+        } else if entries.isEmpty, let message = store.newsMessage {
             LedgerProblem(message: message) { await store.loadNews(reset: true, refresh: true) }
                 .padding(rowInsets)
-        } else if store.news.isEmpty {
+        } else if entries.isEmpty {
             LedgerEmpty(
                 title: "No news yet",
                 symbol: "newspaper",
@@ -2130,8 +2140,13 @@ struct FriendsScreen: View {
                 }
                 .padding(rowInsets)
             }
-            ForEach(store.news) { item in
-                newsRow(item).padding(rowInsets)
+            ForEach(entries) { entry in
+                switch entry {
+                case .article(let item):
+                    newsRow(item).padding(rowInsets)
+                case .topic(let topic):
+                    topicRow(topic).padding(rowInsets)
+                }
                 Divider().overlay(Palette.hairline)
                     .padding(.horizontal, LedgerLayout.inset)
             }
@@ -2139,6 +2154,16 @@ struct FriendsScreen: View {
                 NewsLoadMore { await store.loadNews() }.padding(rowInsets)
             }
         }
+    }
+
+    /// The articles and the discussions in one list, newest first: an article
+    /// is placed by the time its line names, and a discussion by when it was
+    /// posted, so the two interleave the way the official app draws them.
+    private var newsEntries: [NewsFeedEntry] {
+        let now = Date()
+        var entries = store.news.map { NewsFeedEntry.article($0) }
+        entries += store.newsTopics.map { NewsFeedEntry.topic($0) }
+        return entries.sorted { $0.date(relativeTo: now) > $1.date(relativeTo: now) }
     }
 
     private var isRefreshing: Bool {
@@ -2152,6 +2177,7 @@ struct FriendsScreen: View {
             await store.loadFriends(reset: true)
         case .news:
             await store.loadNews(reset: true, refresh: true)
+            await store.loadNewsTopics()
         }
     }
 
@@ -2257,6 +2283,101 @@ struct FriendsScreen: View {
         if !item.comments.isEmpty { parts.append(item.comments) }
         return parts.joined(separator: " · ")
     }
+
+    /// A chapter or an episode discussion the official app draws in its news
+    /// feed, shown while the reader is signed in: the work's poster, its name,
+    /// the topic under "New topic", when it was posted, who posted it and how
+    /// many posts it has, with the work's score when the catalog knows it.
+    /// Tapping it opens the topic on MyAnimeList the way every link opens.
+    private func topicRow(_ topic: NewsTopic) -> some View {
+        Button {
+            openURL(topic.url)
+        } label: {
+            let title = store.newsTopicTitle(topic)
+            HStack(alignment: .top, spacing: 12) {
+                Art(url: title?.image, symbol: "bubble.left.and.bubble.right")
+                    .frame(width: 64, height: 64)
+                    .clipShape(.rect(cornerRadius: LedgerLayout.rowRadius))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(topic.subject)
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("New topic: \(topic.title)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        if let score = title?.score, score > 0 {
+                            scoreChip(score)
+                        }
+                        let caption = topicMeta(topic)
+                        if !caption.isEmpty {
+                            Text(caption)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LedgerTileButtonStyle())
+        .task { await store.loadNewsTopicTitle(topic) }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The work's score as the list rows draw it: a star and the mean, so a
+    /// discussion carries the same figure its own title page does.
+    private func scoreChip(_ score: Double) -> some View {
+        let value = score.ledgerDecimal(0...1)
+        return HStack(spacing: 3) {
+            Image(systemName: "star.fill").font(.caption2).accessibilityHidden(true)
+            Text(value).monospacedDigit()
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .overlay { Capsule().strokeBorder(Palette.hairline) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Score \(value) out of ten")
+    }
+
+    private func topicMeta(_ topic: NewsTopic) -> String {
+        var parts: [String] = []
+        let when = NewsTime.text(for: topic.createdAt)
+        if !when.isEmpty { parts.append(when) }
+        if let author = topic.author, !author.isEmpty { parts.append("by \(author)") }
+        parts.append(topic.posts == 1 ? "1 Post" : "\(topic.posts) Posts")
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// One row of the News tab: an article MyAnimeList published, or a chapter
+/// or an episode discussion its recent topics list carries. Each names the
+/// moment it was posted, so the two are drawn in one list, newest first.
+private enum NewsFeedEntry: Identifiable {
+    case article(NewsItem)
+    case topic(NewsTopic)
+
+    var id: String {
+        switch self {
+        case .article(let item): "article-\(item.id)"
+        case .topic(let topic): "topic-\(topic.id)"
+        }
+    }
+
+    /// The moment the row was posted: an article's line is read back into
+    /// its moment, and a discussion carries the moment MyAnimeList gave it.
+    func date(relativeTo now: Date) -> Date {
+        switch self {
+        case .article(let item): NewsTime.date(from: item.time, relativeTo: now) ?? .distantPast
+        case .topic(let topic): topic.createdAt
+        }
+    }
 }
 
 /// The two lists the Feed tab holds: the reader's friends' activity, and
@@ -2325,11 +2446,19 @@ private struct NewsLoadMore: View {
 /// A news article, read in the app: the title, when it was posted and who wrote
 /// it, its categories, and the body the page carries — the paragraphs with the
 /// links and the italics they write, the pictures it draws and a video it
-/// embeds. The page itself opens outside the app from the bar, so the reader
-/// can still reach the comments the page writes around its body.
+/// embeds. A MyAnimeList link in the text opens the app's own page, a picture
+/// opens full screen, and the video plays in the app's own player. The page
+/// itself opens outside the app from the bar, so the reader can still reach
+/// the comments the page writes around its body.
 struct NewsArticleScreen: View {
     @Environment(Store.self) private var store
+    @Environment(\.openURL) private var openURL
+    @AppStorage(SettingKey.accent) private var accent = AccentChoice.white.rawValue
     let item: NewsItem
+    /// The picture or video the reader opened over the page.
+    @State private var cover: ArticleCover?
+    /// The MyAnimeList page a link in the text opened, drawn in the app.
+    @State private var opened: NewsLinkPage?
 
     var body: some View {
         ScrollView {
@@ -2337,6 +2466,19 @@ struct NewsArticleScreen: View {
                 header
                 Divider().overlay(Palette.hairline)
                 bodyContent
+                    .environment(
+                        \.openURL,
+                        OpenURLAction { url in
+                            // A link to a page the app draws opens its own
+                            // page in a sheet of the app's stack; every other
+                            // link opens where links open.
+                            guard let link = MALLink(url) else {
+                                openURL(url)
+                                return .handled
+                            }
+                            opened = NewsLinkPage(link: link)
+                            return .handled
+                        })
             }
             .padding(.horizontal, LedgerLayout.inset)
             .padding(.vertical, 14)
@@ -2352,6 +2494,26 @@ struct NewsArticleScreen: View {
                     Image(systemName: "safari")
                 }
                 .accessibilityLabel("Open the article on MyAnimeList")
+            }
+        }
+        .sheet(item: $opened) { page in
+            NavigationStack {
+                NewsLinkScreen(link: page.link)
+                    .ledgerDestinations(store: store)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Close") { opened = nil }
+                        }
+                    }
+            }
+            .environment(store)
+        }
+        .fullScreenCover(item: $cover) { cover in
+            switch cover {
+            case .photo(let url):
+                PosterScreen(url: url, symbol: "photo", label: "Picture")
+            case .video(let id, let page):
+                TrailerScreen(videoID: id, pageURL: page, pageLabel: "video")
             }
         }
         .task { await store.loadNewsBody(item) }
@@ -2399,18 +2561,24 @@ struct NewsArticleScreen: View {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .text(let html):
-                    Text(NewsMarkup.attributed(html))
+                    Text(attributed(html))
                         .font(.body)
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                 case .image(let url):
-                    Rectangle()
-                        .fill(Palette.surface)
-                        .aspectRatio(16 / 9, contentMode: .fit)
-                        .overlay { Art(url: url, symbol: "photo") }
-                        .clipShape(.rect(cornerRadius: LedgerLayout.panelRadius))
+                    Button { cover = .photo(url) } label: {
+                        Rectangle()
+                            .fill(Palette.surface)
+                            .aspectRatio(16 / 9, contentMode: .fit)
+                            .overlay { Art(url: url, symbol: "photo") }
+                            .clipShape(.rect(cornerRadius: LedgerLayout.panelRadius))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Picture")
+                    .accessibilityHint("Shows the picture full screen")
                 case .video(let url):
                     videoCard(url)
                 }
@@ -2430,32 +2598,141 @@ struct NewsArticleScreen: View {
         }
     }
 
-    /// A video the article embeds: its address is YouTube's embed page, so it
-    /// opens the way every other link in the app opens rather than playing
-    /// behind the reader's back.
+    /// A video the article embeds: YouTube's player in the app's own player,
+    /// which carries the app's referrer — the embed page in a browser answers
+    /// "Error 153" without one. A video the app cannot play opens where every
+    /// other link opens.
+    @ViewBuilder
     private func videoCard(_ url: URL) -> some View {
-        Link(destination: url) {
-            HStack(spacing: 12) {
-                Image(systemName: "play.rectangle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.tint)
-                Text("Watch the video")
-                    .font(.subheadline.weight(.semibold))
-                Spacer(minLength: 0)
+        if let id = NewsVideo.identifier(in: url) {
+            Button { cover = .video(id: id, page: NewsVideo.watchPage(for: url)) } label: {
+                videoCardLabel(showsWayOut: false)
+            }
+            .buttonStyle(LedgerTileButtonStyle())
+            .accessibilityLabel("Play the video")
+            .accessibilityHint("Plays the video in Aniswift")
+        } else {
+            Link(destination: url) {
+                videoCardLabel(showsWayOut: true)
+            }
+            .buttonStyle(LedgerTileButtonStyle())
+        }
+    }
+
+    private func videoCardLabel(showsWayOut: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "play.rectangle.fill")
+                .font(.title2)
+                .foregroundStyle(.tint)
+            Text("Watch the video")
+                .font(.subheadline.weight(.semibold))
+            Spacer(minLength: 0)
+            if showsWayOut {
                 Image(systemName: "arrow.up.right")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            .padding(14)
-            .background(Palette.heroTint, in: .rect(cornerRadius: LedgerLayout.panelRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: LedgerLayout.panelRadius, style: .continuous)
-                    .strokeBorder(Palette.hairline)
-                    .allowsHitTesting(false)
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(LedgerTileButtonStyle())
+        .padding(14)
+        .background(Palette.heroTint, in: .rect(cornerRadius: LedgerLayout.panelRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: LedgerLayout.panelRadius, style: .continuous)
+                .strokeBorder(Palette.hairline)
+                .allowsHitTesting(false)
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// The paragraph's markup read as text, with its links drawn the way the
+    /// app draws every other link: the chosen accent under a rule, so a link
+    /// is seen for one even when the accent is white on the black canvas.
+    private func attributed(_ html: String) -> AttributedString {
+        var text = NewsMarkup.attributed(html)
+        let mark = (AccentChoice(rawValue: accent) ?? .white).color
+        let links = text.runs.compactMap { $0.link == nil ? nil : $0.range }
+        for range in links {
+            text[range].foregroundColor = mark
+            text[range].underlineStyle = .single
+        }
+        return text
+    }
+}
+
+/// What the article opens over its page: a picture at full screen, or a video
+/// in the app's own player. Its id tells the two apart, so each tap shows the
+/// cover it asked for once.
+private enum ArticleCover: Identifiable {
+    case photo(URL)
+    case video(id: String, page: URL?)
+
+    var id: String {
+        switch self {
+        case .photo(let url): "photo-\(url.absoluteString)"
+        case .video(let id, _): "video-\(id)"
+        }
+    }
+}
+
+/// The MyAnimeList page a link in the text opened, with an id of its own so
+/// the sheet is shown once per tap.
+private struct NewsLinkPage: Identifiable {
+    let id = UUID()
+    let link: MALLink
+}
+
+/// A MyAnimeList page a news article links to, opened in the app's own sheet:
+/// a title the catalog answers for, a character, a voice actor or mangaka, or a
+/// reader's profile. The sheet carries a stack of its own with the tabs'
+/// destinations, so a page pushed from it opens the page a row would.
+private struct NewsLinkScreen: View {
+    @Environment(Store.self) private var store
+    let link: MALLink
+
+    @State private var title: Title?
+    @State private var message: String?
+
+    var body: some View {
+        Group {
+            switch link {
+            case .title(let kind, let id):
+                if let title {
+                    TitleScreen(title: title)
+                } else if let message {
+                    LedgerProblem(message: message) { await load() }
+                        .padding(LedgerLayout.inset)
+                } else {
+                    ProgressView("Loading title")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Palette.background.ignoresSafeArea())
+                }
+            case .character(let id, let name):
+                CharacterScreen(character: CharacterReference(id: id, name: name))
+            case .person(let id, let name):
+                PersonScreen(person: PersonReference(id: id, name: name))
+            case .profile(let name):
+                FriendProfileScreen(friend: Friend(name: name, avatar: nil))
+            }
+        }
+        .task { await load() }
+    }
+
+    /// A title link reads the title the catalog answers for, which is what
+    /// its page needs; every other link names its page by id alone, and the
+    /// page reads its own profile.
+    private func load() async {
+        guard case .title(let kind, let id) = link, title == nil else { return }
+        message = nil
+        do {
+            let body = try await store.api.catalog("\(kind.rawValue)/\(id)", [], refresh: false)
+            let fields: Fields = body.read("data") ?? body
+            guard let loaded = Title(fields, kind: kind) else {
+                message = "The title could not be opened."
+                return
+            }
+            title = loaded
+        } catch {
+            message = plainMessage(error, fallback: "The title could not be opened.")
+        }
     }
 }
 

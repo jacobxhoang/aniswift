@@ -35,6 +35,27 @@ struct PersonReference: Hashable, Identifiable, Codable {
     }
 }
 
+extension CharacterReference {
+    /// A character a news article links to by their id, with the name the
+    /// address carries so the page has a title while its profile loads.
+    init(id: Int, name: String = "") {
+        self.id = id
+        self.name = name
+        image = nil
+    }
+}
+
+extension PersonReference {
+    /// A person a news article links to by their id, with the name the
+    /// address carries so the page has a title while its profile loads.
+    init(id: Int, name: String = "") {
+        self.id = id
+        self.name = name
+        rawName = name
+        image = nil
+    }
+}
+
 struct CastMember: Identifiable, Hashable {
     let character: CharacterReference
     let role: String?

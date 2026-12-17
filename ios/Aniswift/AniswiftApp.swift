@@ -269,67 +269,76 @@ struct AniswiftApp: App {    @State private var store = Store()
 
     private func stack<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         NavigationStack {
-            content()
-                .navigationDestination(for: Title.self) { TitleScreen(title: $0) }
-                .navigationDestination(for: Friend.self) { FriendProfileScreen(friend: $0) }
-                .navigationDestination(for: CharacterReference.self) { CharacterScreen(character: $0) }
-                .navigationDestination(for: PersonReference.self) { PersonScreen(person: $0) }
-                .navigationDestination(for: CatalogFacet.self) { CatalogFacetScreen(facet: $0) }
-                .navigationDestination(for: StackRoute.self) { StackScreen(stack: $0.stack) }
-                .navigationDestination(for: TitleStacksRoute.self) { route in
-                    TitleStacksScreen(
-                        title: route.title, firstPage: Page(items: route.stacks, more: route.more))
-                }
-                .navigationDestination(for: TitleCollectionRoute.self) { TitleCollectionScreen(route: $0) }
-                .navigationDestination(for: CharactersRoute.self) { CharactersScreen(members: $0.members) }
-                .navigationDestination(for: TitleReviewsRoute.self) { route in
-                    TitleReviewsScreen(
-                        title: route.title,
-                        firstPage: route.reviews.map { Page(items: $0, more: route.more) })
-                }
-                .navigationDestination(for: TitleReviewRoute.self) {
-                    TitleReviewReader(title: $0.title, review: $0.review)
-                }
-                .navigationDestination(for: FriendMediaRoute.self) {
-                    FriendMediaListScreen(friend: $0.friend, kind: $0.kind)
-                }
-                .navigationDestination(for: NewsArticleRoute.self) {
-                    NewsArticleScreen(item: $0.item)
-                }
-                .navigationDestination(for: CatalogBrowserRoute.self) { _ in CatalogBrowser() }
-                .navigationDestination(for: CatalogResultsRoute.self) { route in
-                    PosterResults(name: route.name, shelf: route.shelf, query: route.query, kind: route.kind)
-                        .navigationTitle(route.name)
-                        .navigationBarTitleDisplayMode(.inline)
-                }
-                .navigationDestination(for: CustomListsRoute.self) { _ in
-                    List(store.organization.lists) { collection in
-                        NavigationLink(value: CustomListRoute(list: collection)) {
-                            LabeledContent(collection.name, value: collection.titles.count.formatted())
-                        }
-                        .listRowBackground(Color.clear)
-                    }
-                    .scrollContentBackground(.hidden)
-                    .background(Palette.background)
-                    .navigationTitle("Custom Lists")
-                    .navigationBarTitleDisplayMode(.inline)
-                }
-                .navigationDestination(for: CustomListRoute.self) { route in
-                    List(route.list.titles) { title in
-                        NavigationLink(value: title) { TitleRow(title: title, note: title.kind.label) }
-                            .listRowBackground(Color.clear)
-                    }
-                    .overlay {
-                        if route.list.titles.isEmpty {
-                            LedgerEmpty(title: "No titles in this list", symbol: "list.bullet")
-                        }
-                    }
-                    .scrollContentBackground(.hidden)
-                    .background(Palette.background)
-                    .navigationTitle(route.list.name)
-                    .navigationBarTitleDisplayMode(.inline)
-                }
+            content().ledgerDestinations(store: store)
         }
+    }
+}
+
+/// The pages every stack in the app opens by value: the tab stacks register
+/// them, and so does the sheet a news article's link opens, so a page pushed
+/// from a sheet opens the same page a row would, and the pages it opens in
+/// turn keep the same destinations.
+extension View {
+    func ledgerDestinations(store: Store) -> some View {
+        navigationDestination(for: Title.self) { TitleScreen(title: $0) }
+            .navigationDestination(for: Friend.self) { FriendProfileScreen(friend: $0) }
+            .navigationDestination(for: CharacterReference.self) { CharacterScreen(character: $0) }
+            .navigationDestination(for: PersonReference.self) { PersonScreen(person: $0) }
+            .navigationDestination(for: CatalogFacet.self) { CatalogFacetScreen(facet: $0) }
+            .navigationDestination(for: StackRoute.self) { StackScreen(stack: $0.stack) }
+            .navigationDestination(for: TitleStacksRoute.self) { route in
+                TitleStacksScreen(
+                    title: route.title, firstPage: Page(items: route.stacks, more: route.more))
+            }
+            .navigationDestination(for: TitleCollectionRoute.self) { TitleCollectionScreen(route: $0) }
+            .navigationDestination(for: CharactersRoute.self) { CharactersScreen(members: $0.members) }
+            .navigationDestination(for: TitleReviewsRoute.self) { route in
+                TitleReviewsScreen(
+                    title: route.title,
+                    firstPage: route.reviews.map { Page(items: $0, more: route.more) })
+            }
+            .navigationDestination(for: TitleReviewRoute.self) {
+                TitleReviewReader(title: $0.title, review: $0.review)
+            }
+            .navigationDestination(for: FriendMediaRoute.self) {
+                FriendMediaListScreen(friend: $0.friend, kind: $0.kind)
+            }
+            .navigationDestination(for: NewsArticleRoute.self) {
+                NewsArticleScreen(item: $0.item)
+            }
+            .navigationDestination(for: CatalogBrowserRoute.self) { _ in CatalogBrowser() }
+            .navigationDestination(for: CatalogResultsRoute.self) { route in
+                PosterResults(name: route.name, shelf: route.shelf, query: route.query, kind: route.kind)
+                    .navigationTitle(route.name)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            .navigationDestination(for: CustomListsRoute.self) { _ in
+                List(store.organization.lists) { collection in
+                    NavigationLink(value: CustomListRoute(list: collection)) {
+                        LabeledContent(collection.name, value: collection.titles.count.formatted())
+                    }
+                    .listRowBackground(Color.clear)
+                }
+                .scrollContentBackground(.hidden)
+                .background(Palette.background)
+                .navigationTitle("Custom Lists")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+            .navigationDestination(for: CustomListRoute.self) { route in
+                List(route.list.titles) { title in
+                    NavigationLink(value: title) { TitleRow(title: title, note: title.kind.label) }
+                        .listRowBackground(Color.clear)
+                }
+                .overlay {
+                    if route.list.titles.isEmpty {
+                        LedgerEmpty(title: "No titles in this list", symbol: "list.bullet")
+                    }
+                }
+                .scrollContentBackground(.hidden)
+                .background(Palette.background)
+                .navigationTitle(route.list.name)
+                .navigationBarTitleDisplayMode(.inline)
+            }
     }
 }
 

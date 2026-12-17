@@ -73,6 +73,11 @@ private final class StubAPI: APIClient {
         return []
     }
 
+    func forumTopics() async throws -> [NewsTopic] {
+        if let failure { throw failure }
+        return []
+    }
+
     func profileFriends(for name: String) async throws -> [Friend] {
         if let failure { throw failure }
         return []
@@ -634,5 +639,96 @@ struct NewsMarkupTests {
         let text = NewsMarkup.attributed(#"<a name="top">Top</a> and <u></u>more."#)
         #expect(String(text.characters) == "Top and more.")
         #expect(text.runs.allSatisfy { $0.link == nil })
+    }
+}
+
+@Suite("News links")
+struct NewsLinkTests {
+    @Test("A MyAnimeList address names the page the app draws")
+    func malLinks() throws {
+        let anime = try #require(URL(string: "https://myanimelist.net/anime/61968/"))
+        let manga = try #require(URL(string: "https://myanimelist.net/manga/119643/Matsurika_Kanriden"))
+        let person = try #require(URL(string: "https://myanimelist.net/people/31255/Rinne_Ishida"))
+        let character = try #require(URL(string: "https://myanimelist.net/character/417/Lelouch_Lamperouge"))
+        let profile = try #require(URL(string: "https://myanimelist.net/profile/nirererin"))
+        #expect(MALLink(anime) == .title(kind: .anime, malID: 61968))
+        #expect(MALLink(manga) == .title(kind: .manga, malID: 119643))
+        #expect(MALLink(person) == .person(id: 31255, name: "Rinne Ishida"))
+        #expect(MALLink(character) == .character(id: 417, name: "Lelouch Lamperouge"))
+        #expect(MALLink(profile) == .profile(name: "nirererin"))
+    }
+
+    @Test("An address the app does not draw is left to open where links open")
+    func otherLinks() throws {
+        let news = try #require(URL(string: "https://myanimelist.net/news/75064057"))
+        let forum = try #require(URL(string: "https://myanimelist.net/forum/?topicid=2290162"))
+        let site = try #require(URL(string: "https://natalie.mu/comic/news/702593"))
+        let bare = try #require(URL(string: "https://myanimelist.net/anime/"))
+        #expect(MALLink(news) == nil)
+        #expect(MALLink(forum) == nil)
+        #expect(MALLink(site) == nil)
+        #expect(MALLink(bare) == nil)
+    }
+
+    @Test("A YouTube embed names its video and the page it plays on")
+    func videos() throws {
+        let embed = try #require(URL(string: "https://www.youtube-nocookie.com/embed/81NKxsWgdvM?rel=1"))
+        let share = try #require(URL(string: "https://youtu.be/81NKxsWgdvM"))
+        let watch = try #require(URL(string: "https://www.youtube.com/watch?v=81NKxsWgdvM"))
+        let other = try #require(URL(string: "https://example.com/embed/81NKxsWgdvM"))
+        #expect(NewsVideo.identifier(in: embed) == "81NKxsWgdvM")
+        #expect(NewsVideo.watchPage(for: embed) == URL(string: "https://www.youtube.com/watch?v=81NKxsWgdvM"))
+        #expect(NewsVideo.identifier(in: share) == "81NKxsWgdvM")
+        #expect(NewsVideo.identifier(in: watch) == "81NKxsWgdvM")
+        #expect(NewsVideo.identifier(in: other) == nil)
+    }
+}
+
+@Suite("News topics")
+@MainActor
+struct NewsTopicTests {
+    @Test("A chapter discussion names the work it is about")
+    func chapterDiscussion() throws {
+        let fields = try StubAPI.fields(
+            """
+            {"id": 2290162, "title": "The Spark in Your Eyes Chapter 39 Discussion",
+             "created_at": "2026-12-17T11:00:00+00:00", "number_of_posts": 0,
+             "created_by": {"id": 1, "name": "nirererin", "forum_avator": ""}}
+            """)
+        let topic = try #require(NewsTopic(fields))
+        #expect(topic.isDiscussion)
+        #expect(topic.subject == "The Spark in Your Eyes")
+        #expect(topic.kind == .manga)
+        #expect(topic.posts == 0)
+        #expect(topic.author == "nirererin")
+    }
+
+    @Test("An episode discussion is an anime's, and a question is no discussion")
+    func episodeAndQuestion() throws {
+        let episode = try StubAPI.fields(
+            #"{"id": 12, "title": "Frieren Episode 7 Discussion", "created_at": "2026-12-17T10:00:00+00:00"}"#)
+        #expect(NewsTopic(episode)?.subject == "Frieren")
+        #expect(NewsTopic(episode)?.kind == .anime)
+        #expect(NewsTopic(episode)?.posts == 0)
+        let question = try StubAPI.fields(
+            """
+            {"id": 13, "title": "What chapter of Frieren should I read?",
+             "created_at": "2026-12-17T10:00:00+00:00"}
+            """)
+        #expect(NewsTopic(question)?.isDiscussion == false)
+    }
+
+    @Test("A news line is read back into the moment it names")
+    func newsTimes() throws {
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-12-17T13:00:00Z"))
+        let hours = try #require(NewsTime.date(from: "7 hours ago", relativeTo: now))
+        #expect(now.timeIntervalSince(hours) == 7 * 3600)
+        let yesterday = try #require(NewsTime.date(from: "Yesterday, 9:46 PM", relativeTo: now))
+        #expect(yesterday < now)
+        #expect(now.timeIntervalSince(yesterday) > 3 * 3600)
+        #expect(now.timeIntervalSince(yesterday) < 30 * 3600)
+        let dated = try #require(NewsTime.date(from: "Dec 15, 9:25 PM", relativeTo: now))
+        #expect(dated < now)
+        #expect(NewsTime.date(from: "today", relativeTo: now) == nil)
     }
 }

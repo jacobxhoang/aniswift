@@ -1232,13 +1232,17 @@ struct TitleScreen: View {
     }
 }
 
-/// The poster on its own, filling the screen. Double-tap or pinch to look
-/// closer, and the glass X closes it.
-private struct PosterScreen: View {
+/// A picture on its own, filling the screen: a title's poster, or a picture a
+/// news article draws. Double-tap or pinch to look closer, and the glass X
+/// closes it.
+struct PosterScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let url: URL?
     let symbol: String
+    /// What VoiceOver calls the picture: "Poster" for a title's, "Picture"
+    /// for one a news article draws.
+    var label = "Poster"
     @State private var zoom: CGFloat = 1
     @State private var pinch: CGFloat = 1
     /// A failed load asks again by rebuilding the image view.
@@ -1272,7 +1276,7 @@ private struct PosterScreen: View {
                         zoom = zoom > 1 ? 1 : 2
                     }
                 }
-                .accessibilityLabel("Poster")
+                .accessibilityLabel(label)
                 // VoiceOver's double tap activates rather than taps, so the zoom
                 // it cannot reach through the gesture is a named action.
                 .accessibilityAction(named: Text(zoom > 1 ? "Zoom out" : "Zoom in")) {
@@ -1298,7 +1302,7 @@ private struct PosterScreen: View {
             }
             .buttonStyle(.plain)
             .ledgerGlassCircle()
-            .accessibilityLabel("Close poster")
+            .accessibilityLabel("Close \(label.lowercased())")
             .padding(.leading, 12)
             .padding(.top, 6)
         }
@@ -1322,15 +1326,19 @@ private struct PosterScreen: View {
     }
 }
 
-/// A trailer played inside the app, full screen: the video letterboxed on the
-/// app's black, the glass X where a back button would sit, and the way out to
-/// YouTube for a video that refuses to play in an embed. YouTube publishes no
-/// stream an AVPlayer can open, so the player is its embed page in a web view,
-/// which still plays here rather than in a browser.
-private struct TrailerScreen: View {
+/// A trailer — or a video a news article embeds — played inside the app, full
+/// screen: the video letterboxed on the app's black, the glass X where a back
+/// button would sit, and the way out to YouTube for a video that refuses to
+/// play in an embed. YouTube publishes no stream an AVPlayer can open, so the
+/// player is its embed page in a web view, which still plays here rather than
+/// in a browser.
+struct TrailerScreen: View {
     @Environment(\.dismiss) private var dismiss
     let videoID: String
     let pageURL: URL?
+    /// What the link out is called: "trailer" for a title's, "video" for the
+    /// one a news article embeds.
+    var pageLabel = "trailer"
 
     /// What YouTube asks of an app's web view since its 2025 change: a
     /// referrer whose host is the app's own bundle id. A web view sends no
@@ -1389,7 +1397,7 @@ private struct TrailerScreen: View {
                         .frame(minHeight: 44)
                 }
                 .ledgerGlassButton()
-                .accessibilityLabel("Watch the trailer on YouTube")
+                .accessibilityLabel("Watch the \(pageLabel) on YouTube")
                 .padding(.trailing, 12)
                 .padding(.top, 6)
             }

@@ -961,6 +961,210 @@ enum NewsMarkup {
     ]
 }
 
+/// A MyAnimeList page a news article's text links to, as the address names
+/// it: the pages the app draws itself — a title, a character, a voice actor or
+/// mangaka, and a reader's profile. Any other address, and an address on
+/// another site, is left to open where links open.
+enum MALLink: Hashable {
+    case title(kind: Kind, malID: Int)
+    case character(id: Int, name: String)
+    case person(id: Int, name: String)
+    case profile(name: String)
+
+    init?(_ url: URL) {
+        guard let host = url.host?.lowercased(),
+            host == "myanimelist.net" || host == "www.myanimelist.net"
+        else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count >= 2 else { return nil }
+        switch parts[0].lowercased() {
+        case "anime", "manga":
+            guard let id = Int(parts[1]), id > 0 else { return nil }
+            self = .title(kind: parts[0].lowercased() == "anime" ? .anime : .manga, malID: id)
+        case "character":
+            guard let id = Int(parts[1]), id > 0 else { return nil }
+            self = .character(id: id, name: Self.slug(parts, at: 2))
+        case "people":
+            guard let id = Int(parts[1]), id > 0 else { return nil }
+            self = .person(id: id, name: Self.slug(parts, at: 2))
+        case "profile":
+            let name = parts[1]
+            guard name.range(of: #"^[A-Za-z0-9_-]{1,32}$"#, options: .regularExpression) != nil
+            else { return nil }
+            self = .profile(name: name)
+        default:
+            return nil
+        }
+    }
+
+    /// The name an address carries after the id (`/people/31255/Rinne_Ishida`),
+    /// read as a title the page can draw while its profile is still loading.
+    private static func slug(_ parts: [String], at index: Int) -> String {
+        guard index < parts.count else { return "" }
+        let decoded = parts[index].removingPercentEncoding ?? parts[index]
+        return decoded.replacingOccurrences(of: "_", with: " ")
+    }
+}
+
+/// A video a news article embeds: YouTube's embed page names the video by its
+/// id and the page it plays on, so the app plays it in its own player — the
+/// way a title's trailer plays — instead of handing the embed to a browser,
+/// where the player answers "Error 153" without the app's referrer.
+enum NewsVideo {
+    /// The video's id, read from an embed address or a watch or share link, or
+    /// nothing when the address names no YouTube video the app can play.
+    static func identifier(in url: URL) -> String? {
+        let host = url.host?.lowercased() ?? ""
+        guard host == "youtu.be" || host.hasSuffix("youtube.com") || host.hasSuffix("youtube-nocookie.com")
+        else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        var id: String? = host == "youtu.be" ? parts.first : nil
+        if id == nil,
+            let index = parts.firstIndex(where: { ["embed", "shorts", "v", "live"].contains($0.lowercased()) }),
+            index + 1 < parts.count
+        {
+            id = parts[index + 1]
+        }
+        if id == nil {
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            id = query?.first { $0.name == "v" }?.value
+        }
+        guard let id, id.range(of: #"^[A-Za-z0-9_-]{1,32}$"#, options: .regularExpression) != nil
+        else { return nil }
+        return id
+    }
+
+    /// The page YouTube plays the video on, for the link out of the app's own
+    /// player.
+    static func watchPage(for url: URL) -> URL? {
+        guard let id = identifier(in: url) else { return nil }
+        return URL(string: "https://www.youtube.com/watch?v=\(id)")
+    }
+}
+
+/// The time line MyAnimeList's news page writes for an article — "7 hours
+/// ago", "Yesterday, 9:46 PM" or "Dec 15, 9:25 PM" — read back into the
+/// moment it names and written again for a discussion topic, so the two are
+/// drawn in one list, newest first.
+enum NewsTime {
+    /// The moment the line names, or nothing when the line is not one of the
+    /// forms the page writes.
+    static func date(from line: String, relativeTo now: Date = .now) -> Date? {
+        let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let words = text.lowercased().split(separator: " ")
+        if words.count == 3, words[2] == "ago", let value = Int(words[0]) {
+            let unit: Calendar.Component
+            switch words[1] {
+            case "minute", "minutes": unit = .minute
+            case "hour", "hours": unit = .hour
+            case "day", "days": unit = .day
+            default: return nil
+            }
+            return Calendar.current.date(byAdding: unit, value: -value, to: now)
+        }
+        let lowered = text.lowercased()
+        if lowered.hasPrefix("yesterday") || lowered.hasPrefix("today") {
+            let clockLine = text.split(separator: ",", maxSplits: 1).last.map(String.init) ?? ""
+            guard let moment = clock.date(from: clockLine) else { return nil }
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: moment)
+            let shift = lowered.hasPrefix("yesterday") ? -1 : 0
+            let day = Calendar.current.date(byAdding: .day, value: shift, to: now) ?? now
+            return Calendar.current.date(
+                bySettingHour: parts.hour ?? 0, minute: parts.minute ?? 0, second: 0, of: day)
+        }
+        guard let date = dated.date(from: text) else { return nil }
+        // A day without a year that lands after today was last year's.
+        if date > now.addingTimeInterval(86_400) {
+            return Calendar.current.date(byAdding: .year, value: -1, to: date) ?? date
+        }
+        return date
+    }
+
+    /// The line a topic's moment is drawn as: "3 hours ago" or "yesterday",
+    /// the way the news page writes an article's line.
+    static func text(for date: Date, relativeTo now: Date = .now) -> String {
+        relative.localizedString(for: date, relativeTo: now)
+    }
+
+    private static let relative: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        formatter.dateTimeStyle = .named
+        return formatter
+    }()
+
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "h:mm a"
+        return formatter
+    }()
+
+    private static let dated: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.defaultDate = Date()
+        formatter.dateFormat = "MMM d, h:mm a"
+        return formatter
+    }()
+}
+
+/// A discussion topic MyAnimeList's recent topics list carries — a chapter or
+/// an episode discussion, "The Spark in Your Eyes Chapter 39 Discussion" —
+/// with when it was posted, who posted it and how many posts it has.
+/// MyAnimeList serves the list to an account, so the app draws these in the
+/// News tab only while the reader is signed in.
+struct NewsTopic: Identifiable, Hashable, Codable {
+    let id: Int
+    let title: String
+    let createdAt: Date
+    let author: String?
+    let posts: Int
+
+    var url: URL { URL(string: "https://myanimelist.net/forum/?topicid=\(id)")! }
+
+    /// Whether the topic is a chapter or an episode discussion, the two the
+    /// official app draws in its news feed: its title ends with "Discussion"
+    /// and names a chapter or an episode before it.
+    var isDiscussion: Bool { marker != nil }
+
+    /// The work the discussion is about, as the title opens it: the text
+    /// before "Chapter 39" or "Episode 12".
+    var subject: String {
+        guard let marker else { return title }
+        return String(title[..<marker.range.lowerBound]).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// What the discussion is about: a chapter is a manga's and an episode is
+    /// an anime's, so the topic looks its work up in the right catalog.
+    var kind: Kind? { marker?.kind }
+
+    /// The chapter or episode a discussion names, with the kind it makes it.
+    private var marker: (range: Range<String.Index>, kind: Kind)? {
+        guard title.lowercased().hasSuffix("discussion") else { return nil }
+        for (name, kind) in [(" Chapter ", Kind.manga), (" Episode ", Kind.anime)] {
+            if let range = title.range(of: name, options: .caseInsensitive) { return (range, kind) }
+        }
+        return nil
+    }
+
+    init?(_ fields: Fields) {
+        guard let id: Int = fields.read("id"), id > 0,
+            let title = fields.string("title")
+        else { return nil }
+        let created = activityDate(fields.string("created_at", "createdAt"))
+        guard created != .distantPast else { return nil }
+        self.id = id
+        self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        createdAt = created
+        let creator: Fields? = fields.read("created_by", "createdBy")
+        author = creator?.string("name")
+        posts = fields.read("number_of_posts", "numberOfPosts", "number_of_replies") ?? 0
+    }
+}
+
 /// A news article as its page carries it: the title, when it was posted and who
 /// wrote it, its categories, the blocks of its body, and the address it opens
 /// outside the app when the reader asks for the page itself.
