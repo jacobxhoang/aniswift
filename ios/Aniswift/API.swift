@@ -189,9 +189,12 @@ protocol APIClient: AnyObject {
     /// serves: the paragraphs with the links and italics they write, the
     /// pictures it draws and a video it embeds.
     func newsBody(_ id: Int) async throws -> [NewsBlock]
-    /// MyAnimeList's recent forum topics — the chapter and episode
-    /// discussions its official app draws in its news feed — read with the
-    /// account's token, so a visitor sees none of them.
+    /// The chapter and episode discussions MyAnimeList's forum lists — the
+    /// new topics its official app draws in its news feed — read from the
+    /// forum pages the site serves a browser. The lists are public, so they
+    /// arrive without the account's token, and when neither page is served
+    /// the API's own topics list is asked for by the term the discussions
+    /// all carry.
     func forumTopics() async throws -> [NewsTopic]
     /// A profile's friends, read from the Jikan v4 mirror and, when it does not
     /// answer, from the friends page MyAnimeList serves.
@@ -1418,43 +1421,56 @@ final class API: APIClient {
         return blocks
     }
 
-    /// MyAnimeList's recent forum topics, the chapter and episode discussions
-    /// the official app draws in its news feed. The list is read with the
-    /// account's token but outside the queue the list edits and the friends
-    /// feed keep, and without renewing the session: a forum list that fails
-    /// must neither hold up the friends feed nor sign an expired session out,
-    /// so it simply answers nothing until the next read.
+    /// MyAnimeList's chapter and episode discussions — the new topics its
+    /// official app draws in its home feed: the chapters the Manga Series
+    /// board lists and the episodes the Anime Series board lists. Each list
+    /// is a public forum page, asked for the way the profile page is, since
+    /// the site answers a plain request with its acceptance page; a board
+    /// the site does not serve does not take the other board's threads
+    /// away, and when neither answers the API's own topics list is asked
+    /// for by the term the discussions all carry, so the feed still holds
+    /// the threads it named.
     func forumTopics() async throws -> [NewsTopic] {
-        guard let session = malSession, session.expiresAt.timeIntervalSinceNow > 0 else {
-            throw APIError(status: 401, message: "Sign in with MyAnimeList to read the forum.")
+        let boards = [
+            URL(string: "https://myanimelist.net/forum/?subboard=4&type=episode"),
+            URL(string: "https://myanimelist.net/forum/?subboard=1&type=episode"),
+        ]
+        var topics: [NewsTopic] = []
+        var failure: Error?
+        for board in boards.compactMap({ $0 }) {
+            do {
+                let html = try await page(board, name: "the forum", expecting: [#"id="forumTopics""#])
+                topics += NewsTopic.topics(in: html)
+            } catch {
+                try Task.checkCancellation()
+                if failure == nil { failure = error }
+            }
         }
-        var entries: [Fields]
-        do {
-            entries = try await topicEntries(accessToken: session.accessToken, query: nil)
-        } catch {
-            try Task.checkCancellation()
-            // The list may ask for a term before it answers: the chapter and
-            // episode discussions all carry "Discussion" in their titles.
-            entries = try await topicEntries(accessToken: session.accessToken, query: "Discussion")
+        if topics.isEmpty {
+            topics = await termTopics()
         }
-        return entries.compactMap(NewsTopic.init).filter(\.isDiscussion)
+        if topics.isEmpty, let failure { throw failure }
+        return unique(topics.filter(\.isDiscussion))
     }
 
-    /// One page of the recent topics list, by its term when the list asks
-    /// for one, read with the token the session holds.
-    private func topicEntries(accessToken: String, query: String?) async throws -> [Fields] {
-        var params = [
+    /// The discussions the API's own topics list names for the term the
+    /// chapter and episode threads all carry, read with the account's token
+    /// when the session still holds one. The list is asked for outside the
+    /// queue the list edits and the friends feed keep, and without renewing
+    /// the session: a forum list that fails must neither hold up the
+    /// friends feed nor sign an expired session out, so it answers nothing.
+    private func termTopics() async -> [NewsTopic] {
+        guard let session = malSession, session.expiresAt.timeIntervalSinceNow > 0 else { return [] }
+        let params = [
             URLQueryItem(name: "sort", value: "recent"),
             URLQueryItem(name: "limit", value: "100"),
+            URLQueryItem(name: "q", value: "Discussion"),
         ]
-        if let query { params.append(URLQueryItem(name: "q", value: query)) }
         let url = Self.url(Self.mal, "forum/topics", params)
-        let fields = try await sendMAL(url, accessToken: accessToken)
-        guard let fields else {
-            throw APIError(status: 0, message: "MyAnimeList returned no topics.")
-        }
-        let entries: [Fields] = fields.read("data") ?? []
-        return entries
+        guard let fields = try? await sendMAL(url, accessToken: session.accessToken),
+              let entries: [Fields] = fields.read("data")
+        else { return [] }
+        return entries.compactMap(NewsTopic.init)
     }
 
     /// The news MyAnimeList's news page carries: one block for each article,

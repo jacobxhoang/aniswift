@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import WebKit
 
 private struct ListStatusGlass: ViewModifier {
     let isInteractive: Bool
@@ -27,7 +29,7 @@ struct ListStatusHeader: View {
 
     var body: some View {
         Button {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
                 toggle()
             }
         } label: {
@@ -1208,11 +1210,10 @@ struct DiscoverScreen: View {
                     if loading {
                         ProgressView("Loading Discover").frame(maxWidth: .infinity)
                     } else if shelves.values.allSatisfy(\.isEmpty) {
-                        ContentUnavailableView {
-                            Label("Catalog unavailable", systemImage: "safari")
-                        } description: {
-                            Text("Discover could not reach the catalog. Check your connection and try again.")
-                        } actions: {
+                        LedgerEmpty(
+                            title: "Catalog unavailable", symbol: "safari",
+                            message: "Discover could not reach the catalog. Check your connection and try again."
+                        ) {
                             Button("Retry") { Task { await loadShelves(refresh: true) } }
                         }
                     } else if !failedShelves.isEmpty {
@@ -1421,7 +1422,7 @@ struct CompanyScreen: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 16) {
                         ForEach(titles) { CoverTile(title: $0) }
                     }
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, LedgerLayout.inset)
                     if let titlesMessage {
                         LedgerProblem(message: titlesMessage) { await loadTitles(reset: true) }
                             .padding(.horizontal, LedgerLayout.inset)
@@ -1643,7 +1644,7 @@ struct MagazineScreen: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 16) {
                         ForEach(titles) { CoverTile(title: $0) }
                     }
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, LedgerLayout.inset)
                     if let titlesMessage {
                         LedgerProblem(message: titlesMessage) { await loadTitles(reset: true) }
                             .padding(.horizontal, LedgerLayout.inset)
@@ -2168,13 +2169,12 @@ struct PosterResults: View {
                 } else if loading {
                     ProgressView().accessibilityLabel("Loading \(name)")
                 } else if titles.isEmpty {
-                    ContentUnavailableView {
-                        Label("No titles found", systemImage: "magnifyingglass")
-                    } description: {
-                        Text(query.isEmpty
+                    LedgerEmpty(
+                        title: "No titles found", symbol: "magnifyingglass",
+                        message: query.isEmpty
                             ? "Nothing here yet. Pull down to refresh."
-                            : "Try another search or section.")
-                    } actions: {
+                            : "Try another search or section."
+                    ) {
                         if let search = Self.searchURL(query, kind: kind) {
                             Link("Search MyAnimeList", destination: search)
                         }
@@ -2182,7 +2182,7 @@ struct PosterResults: View {
                 }
             }
             .scrollTargetLayout(isEnabled: !query.isEmpty)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, LedgerLayout.inset)
             .padding(.vertical, 18)
             .frame(maxWidth: 900).frame(maxWidth: .infinity)
         }
@@ -2346,11 +2346,10 @@ struct CatalogBrowser: View {
                 } else if loading {
                     ProgressView().frame(maxWidth: .infinity)
                 } else if titles.isEmpty {
-                    ContentUnavailableView {
-                        Label("No matching titles", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("Adjust the filters or search for another title.")
-                    } actions: {
+                    LedgerEmpty(
+                        title: "No matching titles", symbol: "magnifyingglass",
+                        message: "Adjust the filters or search for another title."
+                    ) {
                         // The step out of an empty result: the query first,
                         // then the filters back to the top rated shelf.
                         if !search.isEmpty {
@@ -2360,9 +2359,12 @@ struct CatalogBrowser: View {
                         }
                     }
                 }
-            }.padding()
+            }
+            .padding(.horizontal, LedgerLayout.inset)
+            .padding(.vertical, 18)
         }
         .navigationTitle("Browse catalog")
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: "Search anime or manga")
         .searchRecents($search)
         // Mode, season and year live in one toolbar menu: three rows of pickers
@@ -2500,10 +2502,9 @@ struct FriendsScreen: View {
                     friendsContent
                 case .news:
                     newsContent
-                        // The discussions are read with the account's token
-                        // and drawn in the News tab alone, so they are asked
-                        // for when that tab is shown and never while the
-                        // friends feed loads.
+                        // The discussions are read and drawn in the News
+                        // tab alone, so they are asked for when that tab is
+                        // shown and never while the friends feed loads.
                         .task(id: store.account?.id) { await store.loadNewsTopics() }
                 }
             }
@@ -2584,18 +2585,17 @@ struct FriendsScreen: View {
             {
                 FeedSkeleton().padding(rowInsets)
             } else if store.activity.isEmpty, store.friendMessage == nil {
-                ContentUnavailableView {
-                    // The page says which nothing it is showing: a feed
-                    // with no friends to read is not a feed whose friends
-                    // have been quiet, and telling the two apart is what
-                    // says which read to look at.
-                    Label(store.friends.isEmpty ? "No friends yet" : "No friend activity yet",
-                          systemImage: "person.2")
-                } description: {
-                    Text(store.friends.isEmpty
-                         ? "The people you follow on MyAnimeList appear here."
-                         : "Recent updates from your MyAnimeList friends appear here.")
-                } actions: {
+                // The page says which nothing it is showing: a feed with no
+                // friends to read is not a feed whose friends have been
+                // quiet, and telling the two apart is what says which read
+                // to look at.
+                LedgerEmpty(
+                    title: store.friends.isEmpty ? "No friends yet" : "No friend activity yet",
+                    symbol: "person.2",
+                    message: store.friends.isEmpty
+                        ? "The people you follow on MyAnimeList appear here."
+                        : "Recent updates from your MyAnimeList friends appear here."
+                ) {
                     Button("Refresh") { Task { await store.loadFriends(reset: true) } }
                 }
                 .padding(rowInsets)
@@ -2606,9 +2606,10 @@ struct FriendsScreen: View {
     /// MyAnimeList's news, which the official app's home feed draws: the page
     /// is public, so the tab is the same signed in or out. Each article names
     /// its category, its title, its time, who posted it and its comments.
-    /// Signed in, the chapter and episode discussions the recent topics list
-    /// carries are drawn in the same list, newest first, the way the official
-    /// app mixes them.
+    /// Signed in, the chapter and episode discussions of the reader's own
+    /// anime and manga are drawn in the same list, newest first, the way the
+    /// official app mixes them; the feed keeps the ones posted in the last
+    /// week.
     @ViewBuilder
     private var newsContent: some View {
         let entries = newsEntries
@@ -2652,10 +2653,15 @@ struct FriendsScreen: View {
     /// The articles and the discussions in one list, newest first: an article
     /// is placed by the time its line names, and a discussion by when it was
     /// posted, so the two interleave the way the official app draws them.
+    /// The discussions are the reader's own anime and manga's — the topics
+    /// the official app draws for the titles on the reader's lists — so a
+    /// thread about a work the reader does not keep is left out.
     private var newsEntries: [NewsFeedEntry] {
         let now = Date()
         var entries = store.news.map { NewsFeedEntry.article($0) }
-        entries += store.newsTopics.map { NewsFeedEntry.topic($0) }
+        entries += store.newsTopics
+            .filter { store.newsTopicIsMine($0) }
+            .map { NewsFeedEntry.topic($0) }
         return entries.sorted { $0.date(relativeTo: now) > $1.date(relativeTo: now) }
     }
 
@@ -2781,7 +2787,8 @@ struct FriendsScreen: View {
     /// feed, shown while the reader is signed in: the work's poster, its name,
     /// the topic under "New topic", when it was posted, who posted it and how
     /// many posts it has, with the work's score when the catalog knows it.
-    /// Tapping it opens the topic on MyAnimeList the way every link opens.
+    /// Tapping it opens the topic in the app's web view, so the page opens
+    /// inside Aniswift.
     private func topicRow(_ topic: NewsTopic) -> some View {
         Button {
             openURL(topic.url)
@@ -3225,6 +3232,145 @@ private struct NewsLinkScreen: View {
             title = loaded
         } catch {
             message = plainMessage(error, fallback: "The title could not be opened.")
+        }
+    }
+}
+
+/// A MyAnimeList page the app does not draw itself — a forum topic, a stack,
+/// a review — opened in a web view inside the app. MyAnimeList answers the
+/// app's plain requests with its acceptance page, so the page is drawn by the
+/// browser engine the site is written for: the web view brings a browser's
+/// network stack, its cookies and its JavaScript, and the bar names the page
+/// the reader is on.
+struct WebPageScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    let url: URL
+    @State private var page = WebPageState()
+
+    var body: some View {
+        NavigationStack {
+            WebPageView(page: $page, url: url)
+                .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .top) {
+                    if page.loading {
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                            .padding(.horizontal, LedgerLayout.inset)
+                    }
+                }
+                .navigationTitle(page.title ?? "MyAnimeList")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Close") { dismiss() }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            UIApplication.shared.open(page.url ?? url)
+                        } label: {
+                            Image(systemName: "safari")
+                        }
+                        .accessibilityLabel("Open the page in Safari")
+                    }
+                }
+        }
+    }
+}
+
+/// Opens the page in a web view inside the app, over whatever the reader is
+/// looking at. The page is presented on the view the app is showing, the way
+/// the Safari sheet is, so a link inside a sheet opens over that sheet
+/// rather than being dropped behind it.
+@MainActor
+enum WebPage {
+    /// Returns false when there is no foreground scene to present from, so the
+    /// caller can fall back to opening the link outside the app.
+    @discardableResult
+    static func present(_ url: URL) -> Bool {
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }),
+            let root = scene.keyWindow?.rootViewController
+        else { return false }
+        var top = root
+        while let presented = top.presentedViewController {
+            top = presented
+        }
+        let page = UIHostingController(rootView: WebPageScreen(url: url))
+        page.modalPresentationStyle = .pageSheet
+        top.present(page, animated: true)
+        return true
+    }
+}
+
+/// What the web page knows of itself as it loads: the page's title, the
+/// address a link inside it moved to, and whether it is still loading.
+struct WebPageState {
+    var title: String?
+    var url: URL?
+    var loading = true
+}
+
+/// The page in a web view: a link the page opens in a new window is loaded
+/// in the same view, and the back swipe walks the pages the reader followed
+/// inside it, so the sheet holds the whole trail they took.
+private struct WebPageView: UIViewRepresentable {
+    @Binding var page: WebPageState
+    let url: URL
+
+    func makeCoordinator() -> Coordinator { Coordinator(page: $page) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        configuration.allowsInlineMediaPlayback = true
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
+        web.allowsBackForwardNavigationGestures = true
+        web.isOpaque = false
+        web.backgroundColor = UIColor(Palette.background)
+        web.scrollView.backgroundColor = UIColor(Palette.background)
+        web.load(URLRequest(url: url))
+        return web
+    }
+
+    func updateUIView(_ web: WKWebView, context: Context) {}
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        private let page: Binding<WebPageState>
+
+        init(page: Binding<WebPageState>) {
+            self.page = page
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            page.wrappedValue.loading = true
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            page.wrappedValue.loading = false
+            page.wrappedValue.title = webView.title
+            page.wrappedValue.url = webView.url
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            page.wrappedValue.loading = false
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                     withError error: Error) {
+            page.wrappedValue.loading = false
+        }
+
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction,
+                     windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if navigationAction.targetFrame == nil, let link = navigationAction.request.url {
+                webView.load(URLRequest(url: link))
+            }
+            return nil
         }
     }
 }

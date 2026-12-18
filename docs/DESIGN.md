@@ -106,6 +106,13 @@ One component per job, drawn from `AniswiftApp.swift`:
   which already draws its own Liquid Glass on iOS 26. A control drawn by hand in the ledger's fill looked like an
   app-shaped imitation of a system control, and nothing about the two choices needed one.
 - `FilterChip` — a choice that is on says so with a checkmark as well as a fill.
+- `WelcomeTour` — the tour the first launch opens on, in a navigation stack of its own: the step is the title
+  ("Step 1 of 6") and **Skip** is the toolbar's button. One page per menu, the menu's symbols in glass circles,
+  its name, what it holds, and its three points in a glass panel, each with its own glyph and a hairline divider.
+  The bottom bar floats over the page on a material: equal-width dots, a round glass Back and one prominent glass
+  Next that turns into **Get Started**, the two buttons merging in a `GlassEffectContainer`. On iOS 17 through 25
+  the circles, the panel and the buttons fall back to the ledger's own fills. A turn is one snappy slide, all of
+  it off under Reduce Motion. The tour shows once; About plays it again.
 - `ListStatusHeader` — a status group's heading, with its count and its collapsed state.
 
 Glass belongs to the controls that float above a page — status buttons, facet chips, the filter sheet's chips, the
@@ -167,6 +174,3 @@ sizes. Reduce Motion is honored at every transition, and the failure bar is post
 - The palette's airing pair is written twice: the widget extension carries its own `AiringInk` with the
   same shades, because the two targets share no module and a file cannot be added to both from here.
 - The widget's type is fixed, so at the largest accessibility sizes a card falls back to words alone.
-- A friend's profile or list that fails to load draws its dashes with no notice; the reader's own Profile
-  says why and offers Try again.
-- Eight empty states are drawn with `ContentUnavailableView` directly rather than through `LedgerEmpty`.

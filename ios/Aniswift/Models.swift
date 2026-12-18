@@ -1111,11 +1111,12 @@ enum NewsTime {
     }()
 }
 
-/// A discussion topic MyAnimeList's recent topics list carries — a chapter or
-/// an episode discussion, "The Spark in Your Eyes Chapter 39 Discussion" —
-/// with when it was posted, who posted it and how many posts it has.
-/// MyAnimeList serves the list to an account, so the app draws these in the
-/// News tab only while the reader is signed in.
+/// A discussion topic MyAnimeList's forum lists — a chapter or an episode
+/// discussion, "The Spark in Your Eyes Chapter 39 Discussion" — with the
+/// day it was posted, who posted it and how many replies it has. The
+/// chapter and episode boards are the forum's public pages, so the app
+/// draws these in the News tab beside the articles while the reader is
+/// signed in.
 struct NewsTopic: Identifiable, Hashable, Codable {
     let id: Int
     let title: String
@@ -1150,18 +1151,101 @@ struct NewsTopic: Identifiable, Hashable, Codable {
         return nil
     }
 
-    init?(_ fields: Fields) {
-        guard let id: Int = fields.read("id"), id > 0,
-            let title = fields.string("title")
-        else { return nil }
-        let created = activityDate(fields.string("created_at", "createdAt"))
-        guard created != .distantPast else { return nil }
+    /// A discussion as a forum row names it: the topic's id and title, the
+    /// day it was posted, who posted it and how many replies it has.
+    init?(id: Int, title: String?, created: Date, author: String?, posts: Int) {
+        let name = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let writer = author?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id > 0, !name.isEmpty, created != .distantPast else { return nil }
         self.id = id
-        self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = name
         createdAt = created
+        self.author = writer.flatMap { $0.isEmpty ? nil : $0 }
+        self.posts = posts
+    }
+
+    init?(_ fields: Fields) {
         let creator: Fields? = fields.read("created_by", "createdBy")
-        author = creator?.string("name")
-        posts = fields.read("number_of_posts", "numberOfPosts", "number_of_replies") ?? 0
+        guard let id: Int = fields.read("id") else { return nil }
+        self.init(
+            id: id, title: fields.string("title"),
+            created: activityDate(fields.string("created_at", "createdAt")),
+            author: creator?.string("name"),
+            posts: fields.read("number_of_posts", "numberOfPosts", "number_of_replies") ?? 0)
+    }
+
+    /// The discussions a forum page lists: one for every topic its table
+    /// carries. A row names the topic by its id and its title, who posted
+    /// it, the day it was posted and how many replies it has; a row that
+    /// names no topic, or no day the page writes, is left out.
+    static func topics(in html: String, now: Date = .now) -> [NewsTopic] {
+        // Every topic row opens with the same tag, so the page is cut at
+        // that tag and each piece is one row's markup.
+        html.components(separatedBy: #"<tr id="topicRow"#).dropFirst().compactMap { row in
+            guard let id = API.first(#"data-topic-id="(\d+)""#, in: row).flatMap(Int.init),
+                let title = API.first(#"<a href="/forum/\?topicid=\d+"\s*>(.*?)</a>"#, in: row)
+            else { return nil }
+            let author = API.first(
+                #"forum_postusername"><a href="/profile/[^"]*">([^<]*)</a>"#, in: row)
+            let replies =
+                API.first(#"<td align="center" width="75"[^>]*>(\d+)</td>"#, in: row)
+                .flatMap(Int.init) ?? 0
+            return NewsTopic(
+                id: id, title: decoded(title),
+                created: day(API.first(#"<span class="lightLink">([^<]*)</span>"#, in: row), now: now),
+                author: author.map(decoded), posts: replies)
+        }
+    }
+
+    /// The day a forum row's date names, at its start: the page names the
+    /// day a topic was posted rather than the moment, so a topic is placed
+    /// with the day's news. A day written without a year — the page names
+    /// this year's days alone — that lands past tomorrow was last year's,
+    /// which is what a page naming its days in a zone ahead of this
+    /// device's reads as around the new year.
+    private static func day(_ text: String?, now: Date) -> Date {
+        guard let value = text?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty
+        else { return .distantPast }
+        let calendar = Calendar.current
+        if let date = datedDay.date(from: value) { return calendar.startOfDay(for: date) }
+        guard let parsed = yearlessDay.date(from: value) else { return .distantPast }
+        let parts = calendar.dateComponents([.month, .day], from: parsed)
+        var day =
+            calendar.date(
+                from: DateComponents(
+                    year: calendar.component(.year, from: now), month: parts.month, day: parts.day))
+            ?? .distantPast
+        if day > now.addingTimeInterval(86_400) {
+            day = calendar.date(byAdding: .year, value: -1, to: day) ?? day
+        }
+        return day
+    }
+
+    /// A row's text as a reader reads it, with the entities the page writes
+    /// turned back into the characters they stand for.
+    private static func decoded(_ text: String) -> String {
+        var value = text
+        for (entity, mark) in [
+            ("&#039;", "'"), ("&#39;", "'"), ("&quot;", "\""), ("&lt;", "<"), ("&gt;", ">"),
+            ("&amp;", "&"),
+        ] {
+            value = value.replacingOccurrences(of: entity, with: mark)
+        }
+        return value
+    }
+
+    /// A forum row's date written with its year: "Apr 17, 2017".
+    private static let datedDay: DateFormatter = dayFormatter("MMM d, yyyy")
+    /// A forum row's date for the current year, with no year: "Dec 17".
+    private static let yearlessDay: DateFormatter = dayFormatter("MMM d")
+
+    private static func dayFormatter(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.defaultDate = Date()
+        formatter.dateFormat = format
+        return formatter
     }
 }
 

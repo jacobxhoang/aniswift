@@ -233,7 +233,7 @@ struct TitleScreen: View {
                         SavedDataNote(savedAt: savedAt, retry: { await load() })
                     }
                     if let failure {
-                        LedgerProblem(message: failure, retryLabel: "Try again") { await load() }
+                        LedgerProblem(message: failure) { await load() }
                     }
                     if let description = record?.string("synopsis") {
                         block("Summary") { summary(description) }
@@ -464,7 +464,7 @@ struct TitleScreen: View {
                 if title.kind == .anime, !studios.isEmpty {
                     FlowLayout {
                         ForEach(studios) { studio in
-                            NavigationLink(value: studio) {
+                            NavigationLink(value: CompanyRoute(name: studio.name, kind: title.kind)) {
                                 Text(studio.name.uppercased()).font(.footnote.weight(.medium))
                             }
                             .buttonStyle(.plain)
@@ -743,14 +743,24 @@ struct TitleScreen: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// A studio or a producer chip opens the company's page, which lists the
+    /// anime the company is credited with; a genre or a theme chip opens the
+    /// catalog's own index for that name.
     @ViewBuilder
     private func facetChips(_ label: String, _ facets: [CatalogFacet]) -> some View {
         if !facets.isEmpty {
             block(label) {
                 FlowLayout {
                     ForEach(facets) { facet in
-                        NavigationLink(value: facet) { chipLabel(facet.name) }
+                        if facet.category == .studio || facet.category == .producer {
+                            NavigationLink(value: CompanyRoute(name: facet.name, kind: facet.kind)) {
+                                chipLabel(facet.name)
+                            }
                             .buttonStyle(.plain)
+                        } else {
+                            NavigationLink(value: facet) { chipLabel(facet.name) }
+                                .buttonStyle(.plain)
+                        }
                     }
                 }
             }
@@ -1263,7 +1273,7 @@ struct PosterScreen: View {
                 .resizable()
                 .scaledToFit()
                 .scaleEffect(scale)
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: zoom)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: zoom)
                 .gesture(
                     MagnifyGesture()
                         .onChanged { pinch = $0.magnification }
@@ -1276,7 +1286,7 @@ struct PosterScreen: View {
                 // close on any tap, which fired at the end of a pinch and
                 // dismissed the poster by accident; the X is the only dismiss.
                 .onTapGesture(count: 2) {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
                         zoom = zoom > 1 ? 1 : 2
                     }
                 }
@@ -1284,7 +1294,7 @@ struct PosterScreen: View {
                 // VoiceOver's double tap activates rather than taps, so the zoom
                 // it cannot reach through the gesture is a named action.
                 .accessibilityAction(named: Text(zoom > 1 ? "Zoom out" : "Zoom in")) {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
                         zoom = zoom > 1 ? 1 : 2
                     }
                 }
@@ -1325,7 +1335,7 @@ struct PosterScreen: View {
     private var failure: some View {
         VStack(spacing: 12) {
             placeholder
-            Button("Try again") { attempt += 1 }.ledgerGlassButton()
+            Button("Retry") { attempt += 1 }.ledgerGlassButton()
         }
     }
 }
@@ -1370,11 +1380,9 @@ struct TrailerScreen: View {
                 TrailerWebView(url: embedURL, referrer: Self.referrer)
                     .aspectRatio(16 / 9, contentMode: .fit)
             } else {
-                ContentUnavailableView {
-                    Label("No trailer", systemImage: "film")
-                } description: {
-                    Text("This title has no trailer the app can play.")
-                }
+                LedgerEmpty(
+                    title: "No trailer", symbol: "film",
+                    message: "This title has no trailer the app can play.")
             }
         }
         .overlay(alignment: .topLeading) {
@@ -1838,7 +1846,7 @@ struct TitleStacksScreen: View {
                 } else if let nextPage {
                     NextPageIndicator(label: "Loading more stacks", page: nextPage) { await load() }
                 } else if stacks.isEmpty {
-                    ContentUnavailableView("No interest stacks yet", systemImage: "square.stack")
+                    LedgerEmpty(title: "No interest stacks yet", symbol: "square.stack")
                 }
             }
             .padding(LedgerLayout.inset)
@@ -1915,11 +1923,9 @@ struct TitleReviewsScreen: View {
                 } else if let nextPage {
                     NextPageIndicator(label: "Loading reviews", page: nextPage) { await load() }
                 } else if reviews.isEmpty {
-                    ContentUnavailableView {
-                    Label("No reviews yet", systemImage: "text.alignleft")
-                } description: {
-                    Text("No one has reviewed this title yet.")
-                }
+                    LedgerEmpty(
+                        title: "No reviews yet", symbol: "text.alignleft",
+                        message: "No one has reviewed this title yet.")
                 }
             }
             .padding(LedgerLayout.inset)
@@ -2162,6 +2168,7 @@ struct ListEditor: View {
 
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: Title
     let mode: Mode
     @State private var original: ListEntry?
@@ -2542,8 +2549,8 @@ struct ListEditor: View {
         // The bar appears at the sheet's own speed. The sheet animates its
         // detent while the bar was inserted at once, so the button slid in at a
         // pace that did not match the panel it belongs to.
-        .animation(.snappy(duration: 0.22), value: askingForScore)
-        .animation(.snappy(duration: 0.22), value: busy)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: askingForScore)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: busy)
         .onChange(of: error) { _, value in
             if let value { store.message = value }
         }

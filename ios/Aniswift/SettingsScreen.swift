@@ -162,6 +162,9 @@ enum SettingKey {
     static let showAdultContent = "aniswift.settings.showAdultContent"
     static let openLinksInApp = "aniswift.settings.openLinksInApp"
     static let askForScore = "aniswift.settings.askForScore"
+    /// Whether the welcome tour has been shown: the app opens on it the
+    /// first time, and About plays it again.
+    static let tourSeen = "aniswift.settings.tour.seen"
     static let preferredLaunch = "aniswift.settings.preferredLaunch"
     static let launchTab = "aniswift.settings.launchTab"
     static let lastTab = "aniswift.settings.lastTab"
@@ -959,11 +962,10 @@ private struct AniListSignInScreen: View {
                         dismiss()
                     }
                 } else {
-                    ContentUnavailableView {
-                        Label("No AniList client ID", systemImage: "person.crop.circle.badge.exclamationmark")
-                    } description: {
-                        Text("This build has no AniList client ID.")
-                    }
+                    LedgerEmpty(
+                        title: "No AniList client ID",
+                        symbol: "person.crop.circle.badge.exclamationmark",
+                        message: "This build has no AniList client ID.")
                 }
             }
             .navigationTitle("AniList")
@@ -1130,16 +1132,15 @@ struct AniListListsScreen: View {
                 if client.loading, client.entries.isEmpty {
                     ProgressView("Loading AniList lists").padding(.horizontal, LedgerLayout.inset)
                 } else if client.entries.isEmpty, let message = client.message {
-                    LedgerProblem(message: message, retryLabel: "Try again") {
+                    LedgerProblem(message: message) {
                         await client.sync(refresh: true)
                     }
                     .padding(.horizontal, LedgerLayout.inset)
                 } else if client.entries.isEmpty {
-                    ContentUnavailableView {
-                        Label("No AniList entries yet", systemImage: "list.bullet.rectangle")
-                    } description: {
-                        Text("The entries on your AniList lists appear here.")
-                    } actions: {
+                    LedgerEmpty(
+                        title: "No AniList entries yet", symbol: "list.bullet.rectangle",
+                        message: "The entries on your AniList lists appear here."
+                    ) {
                         Button("Sync AniList") { Task { await client.sync(refresh: true) } }
                     }
                     .padding(.horizontal, LedgerLayout.inset)

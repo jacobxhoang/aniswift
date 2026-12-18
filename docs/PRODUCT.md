@@ -66,8 +66,9 @@ Confirmed constraints:
 
 - The name is Aniswift, and the ledger idea behind the interface is settled. `docs/DESIGN.md` holds the world, the tokens and
   the rules; future work keeps them rather than replacing them.
-- The app is a tool, not a showcase: no marketing copy, no testimonials and no onboarding, because its reader already
-  knows what it is for.
+- The app is a tool, not a showcase: no marketing copy and no testimonials. Its reader already knows what it is
+  for, so the welcome tour the first launch opens on is a tour of where the menus live — one page each, skipped at
+  any step — and not a pitch.
 - Accents, title language, tab behaviour and the rest of the preferences belong to Settings. They are not a brand palette
   and not a selling point.
 

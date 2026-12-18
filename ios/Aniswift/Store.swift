@@ -54,10 +54,12 @@ final class Store {
     /// a retry rather than a blank page.
     private(set) var newsBodyMessages: [Int: String] = [:]
     private(set) var loadingNewsBody: Int?
-    /// MyAnimeList's recent forum topics, which the News tab draws under the
-    /// articles while the reader is signed in: the chapter and episode
-    /// discussions the official app draws in its home feed. The list is read
-    /// with the account's token, so a visitor sees the news alone.
+    /// MyAnimeList's chapter and episode discussions, which the News tab
+    /// draws under the articles while the reader is signed in: the new
+    /// topics the official app draws in its home feed. The feed keeps the
+    /// ones posted in the last week, so a thread revived from years ago is
+    /// not drawn as a new topic; it draws the discussions of the reader's
+    /// own anime and manga alone, and a visitor sees the news alone.
     private(set) var newsTopics: [NewsTopic] = []
     /// The work each discussion is about, by the subject the topic's title
     /// opens with, so a topic draws its poster and score from the catalog once.
@@ -109,6 +111,11 @@ final class Store {
     /// minutes ago used to stay as it was when the tab came back, which read as
     /// the feed never updating.
     private static let feedWindow: TimeInterval = 60
+    /// The discussions the feed draws: the ones posted in the last week. A
+    /// forum list names the day a topic was posted rather than the moment,
+    /// and the board lists threads revived from years ago under their old
+    /// day, so the window keeps those out of the feed.
+    private static let newsTopicWindow: TimeInterval = 7 * 24 * 60 * 60
 
     init() {
         api = API()
@@ -961,10 +968,13 @@ final class Store {
         }
     }
 
-    /// Reads MyAnimeList's recent forum topics, the chapter and episode
-    /// discussions the official app draws in its news feed, while the reader
-    /// is signed in: a visitor cannot read them, so signing out drops them
-    /// and leaves the news list as it was.
+    /// Reads the chapter and episode discussions MyAnimeList's forum lists,
+    /// the new topics the official app draws in its news feed, while the
+    /// reader is signed in: the feed draws the ones posted in the last
+    /// week and about the reader's own anime and manga alone, and a
+    /// visitor sees the news alone. A forum page that cannot be read
+    /// leaves the news list as it was rather than drawing a failure over
+    /// the articles it already shows.
     func loadNewsTopics() async {
         guard account != nil else {
             newsTopics = []
@@ -976,14 +986,23 @@ final class Store {
         do {
             let topics = try await api.forumTopics()
             guard !Task.isCancelled else { return }
-            newsTopics = topics
+            let cutoff = Date().addingTimeInterval(-Self.newsTopicWindow)
+            newsTopics = topics.filter { $0.createdAt >= cutoff }
         } catch {
-            // A token that cannot read the forum, or a request that failed,
-            // leaves the news list as it was rather than drawing a failure
-            // over the articles it already shows.
             guard !Task.isCancelled else { return }
             newsTopics = []
         }
+    }
+
+    /// Whether a discussion is about one of the reader's own anime or manga:
+    /// the work its title opens with is in the list the discussion's kind
+    /// reads, in any of the names that entry carries. The feed draws those
+    /// discussions alone — the way the official app draws the topics of the
+    /// titles the reader keeps — so a thread about a work the reader does
+    /// not keep is left out.
+    func newsTopicIsMine(_ topic: NewsTopic) -> Bool {
+        guard let kind = topic.kind else { return false }
+        return lists[kind]?.contains { matches(subject: topic.subject, title: $0.title) } == true
     }
 
     /// The work a chapter or an episode discussion is about: the reader's own

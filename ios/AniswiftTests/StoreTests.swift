@@ -718,6 +718,84 @@ struct NewsTopicTests {
         #expect(NewsTopic(question)?.isDiscussion == false)
     }
 
+    @Test("A forum page lists each discussion with its day and its replies")
+    func forumPage() throws {
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-12-17T13:00:00Z"))
+        let html = #"""
+            <table border="0" cellpadding="0" cellspacing="0" width="100%" id="forumTopics"><tr class="forum-table-header"><td>Topic</td></tr><tr id="topicRow1" data-topic-id="2290186">
+                     <td class="forum_boardrow2" style="border-width: 0px 1px 1px 1px;" width="25" align="center" id="topicrow1"><a href="https://myanimelist.net/login.php"><img data-src="https://cdn.myanimelist.net/images/watch_n.gif" title="Topic is not being watched"></a></td>
+                     <td class="forum_boardrow1 " style="border-width: 0px 1px 1px 0px;">Poll:  <a href="/forum/?topicid=2290186" >The Spark in Your Eyes Chapter 39 Discussion</a> <small></small><br><i><a href="/forum/?mangaid=139629">The Spark in Your Eyes</a></i> - <span class="forum_postusername"><a href="/profile/d2rkest">d2rkest</a></span> - <span class="lightLink">Dec 17</span></td>
+                  <td align="center" width="75" class="forum_boardrow2" style="border-width: 0px 1px 1px 0px;">4</td><td align="right" width="130" class="forum_boardrow1" style="border-width: 0px 1px 1px 0px;" nowrap>by <a href="/profile/S1arburst">S1arburst</a> <a href="/forum/?topicid=2290186&goto=lastpost" title="Go to the Last Post">&raquo;&raquo;</a><br>11 minutes ago</td>
+                </tr><tr id="topicRow2" data-topic-id="2290185">
+                     <td class="forum_boardrow2" style="border-width: 0px 1px 1px 1px;" width="25" align="center" id="topicrow2"><a href="https://myanimelist.net/login.php"><img data-src="https://cdn.myanimelist.net/images/watch_n.gif" title="Topic is not being watched"></a></td>
+                     <td class="forum_boardrow1 " style="border-width: 0px 1px 1px 0px;">Poll:  <a href="/forum/?topicid=2290185" >Koori no Jouheki 2nd Season Episode 12 Discussion</a> <small> ( <a href="/forum/?topicid=2290185&show=0">1</a> <a href="/forum/?topicid=2290185&show=50">2</a> ) </small><br><i><a href="/forum/?animeid=64534">Koori no Jouheki 2nd Season</a></i> - <span class="forum_postusername"><a href="/profile/Stark700">Stark700</a></span> - <span class="lightLink">Dec 17</span></td>
+                  <td align="center" width="75" class="forum_boardrow2" style="border-width: 0px 1px 1px 0px;">51</td><td align="right" width="130" class="forum_boardrow1" style="border-width: 0px 1px 1px 0px;" nowrap>by <a href="/profile/TwintelleLia">TwintelleLia</a> <a href="/forum/?topicid=2290185&goto=lastpost" title="Go to the Last Post">&raquo;&raquo;</a><br>2 minutes ago</td>
+                </tr><tr id="topicRow3" data-topic-id="1608148">
+                     <td class="forum_boardrow2" style="border-width: 0px 1px 1px 1px;" width="25" align="center" id="topicrow3"><a href="https://myanimelist.net/login.php"><img data-src="https://cdn.myanimelist.net/images/watch_n.gif" title="Topic is not being watched"></a></td>
+                     <td class="forum_boardrow1 " style="border-width: 0px 1px 1px 0px;">Poll:  <a href="/forum/?topicid=1608148" >Akira Chapter 120 Discussion</a> <small></small><br><i><a href="/forum/?mangaid=664">Akira</a></i> - <span class="forum_postusername"><a href="/profile/linkjoker">linkjoker</a></span> - <span class="lightLink">Apr 17, 2017</span></td>
+                  <td align="center" width="75" class="forum_boardrow2" style="border-width: 0px 1px 1px 0px;">20</td><td align="right" width="130" class="forum_boardrow1" style="border-width: 0px 1px 1px 0px;" nowrap>by <a href="/profile/pauldeee">pauldeee</a> <a href="/forum/?topicid=1608148&goto=lastpost" title="Go to the Last Post">&raquo;&raquo;</a><br>11 minutes ago</td>
+                </tr></table>
+            """#
+        let topics = NewsTopic.topics(in: html, now: now)
+        #expect(topics.count == 3)
+        let spark = try #require(topics.first)
+        #expect(spark.id == 2_290_186)
+        #expect(spark.title == "The Spark in Your Eyes Chapter 39 Discussion")
+        #expect(spark.subject == "The Spark in Your Eyes")
+        #expect(spark.kind == .manga)
+        #expect(spark.author == "d2rkest")
+        #expect(spark.posts == 4)
+        let calendar = Calendar.current
+        #expect(spark.createdAt == calendar.startOfDay(for: spark.createdAt))
+        let day = calendar.dateComponents([.year, .month, .day], from: spark.createdAt)
+        #expect(day.year == 2026)
+        #expect(day.month == 12)
+        #expect(day.day == 17)
+        let episode = try #require(topics.dropFirst().first)
+        #expect(episode.subject == "Koori no Jouheki 2nd Season")
+        #expect(episode.kind == .anime)
+        #expect(episode.posts == 51)
+        let old = try #require(topics.last)
+        let oldDay = calendar.dateComponents([.year, .month, .day], from: old.createdAt)
+        #expect(oldDay.year == 2017)
+        #expect(oldDay.month == 4)
+        #expect(oldDay.day == 17)
+        let rolled = NewsTopic.topics(
+            in: html,
+            now: try #require(
+                ISO8601DateFormatter().date(from: "2027-01-01T13:00:00Z")))
+        let lastYear = calendar.dateComponents([.year], from: try #require(rolled.first).createdAt)
+        #expect(lastYear.year == 2026)
+    }
+
+    @Test("A discussion is the reader's own when its work is on their list")
+    func ownTopics() async throws {
+        ListCache.remove()
+        let api = StubAPI()
+        let store = Store(api: api)
+        store.account = Account(id: 7, name: "reader", image: nil)
+        let fields = try StubAPI.fields(#"{"mal_id": 42, "title": "The Spark in Your Eyes"}"#)
+        let title = try #require(Title(fields, kind: .manga))
+        let entry = ListEntry(
+            try StubAPI.fields(#"{"status": "reading", "num_chapters_read": 3}"#), title: title)
+        api.listAnswer = { kind, _ in
+            Page(items: kind == .manga ? [entry] : [], more: false)
+        }
+        await store.loadLists(force: true)
+        let mine = try #require(
+            NewsTopic(
+                id: 1, title: "The Spark in Your Eyes Chapter 39 Discussion",
+                created: .now, author: nil, posts: 0))
+        let other = try #require(
+            NewsTopic(id: 2, title: "Frieren Episode 7 Discussion", created: .now, author: nil, posts: 0))
+        let question = try #require(
+            NewsTopic(id: 3, title: "What chapter should I read?", created: .now, author: nil, posts: 0))
+        #expect(store.newsTopicIsMine(mine))
+        #expect(store.newsTopicIsMine(other) == false)
+        #expect(store.newsTopicIsMine(question) == false)
+        ListCache.remove()
+    }
+
     @Test("A news line is read back into the moment it names")
     func newsTimes() throws {
         let now = try #require(ISO8601DateFormatter().date(from: "2026-12-17T13:00:00Z"))

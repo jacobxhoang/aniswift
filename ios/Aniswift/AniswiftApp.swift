@@ -17,6 +17,7 @@ struct AniswiftApp: App {    @State private var store = Store()
     @AppStorage(SettingKey.accent) private var accent = AccentChoice.white.rawValue
     @AppStorage(SettingKey.appearance) private var appearance = AppearanceChoice.system.rawValue
     @AppStorage(SettingKey.openLinksInApp) private var openLinksInApp = true
+    @AppStorage(SettingKey.tourSeen) private var tourSeen = false
     @AppStorage(SettingKey.lastTab) private var lastTab = "anime"
     @AppStorage(SettingKey.tabBarBehavior) private var tabBarBehavior = "never"
     @AppStorage(SettingKey.lockEnabled) private var lockEnabled = false
@@ -59,9 +60,23 @@ struct AniswiftApp: App {    @State private var store = Store()
         (AccentChoice(rawValue: accent) ?? .white).color
     }
 
+    /// Whether the welcome tour is up: it opens with the first launch and
+    /// closes onto a flag that keeps it from opening again on its own.
+    private var showsTour: Binding<Bool> {
+        Binding(
+            get: { !tourSeen },
+            set: { shown in if !shown { tourSeen = true } })
+    }
+
     var body: some Scene {
         WindowGroup {
             rootTabs
+                // The first launch opens on the welcome tour: the app's own
+                // flag answers it, so the tour is shown once and never again
+                // on its own; About plays it again.
+                .fullScreenCover(isPresented: showsTour) {
+                    WelcomeTour { tourSeen = true }
+                }
                 .onChange(of: tab) { _, value in lastTab = value }
                 .sensoryFeedback(.selection, trigger: tab)
                 .sensoryFeedback(.success, trigger: store.successSignal)
@@ -77,6 +92,18 @@ struct AniswiftApp: App {    @State private var store = Store()
                         if let host = url.host(), SocialLinks.isSocial(host) {
                             SocialLinks.open(url)
                             return .handled
+                        }
+                        // A MyAnimeList page the app does not draw itself —
+                        // a forum topic, a stack, a review — opens in the
+                        // app's web view: the site answers a plain request
+                        // with its acceptance page, so the page is drawn by
+                        // the browser engine the site is written for, in a
+                        // sheet of Aniswift's own.
+                        if let host = url.host()?.lowercased(),
+                            host == "myanimelist.net" || host == "www.myanimelist.net",
+                            let scheme = url.scheme, ["http", "https"].contains(scheme)
+                        {
+                            return WebPage.present(url) ? .handled : .systemAction
                         }
                         guard openLinksInApp, let scheme = url.scheme,
                             ["http", "https"].contains(scheme)
@@ -882,6 +909,7 @@ func ledgerNoticePanel() -> some View {
 
 private struct LedgerPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         // The capsule and its label come from the palette, so the button reads
@@ -896,6 +924,9 @@ private struct LedgerPrimaryButtonStyle: ButtonStyle {
             .overlay {
                 Capsule().strokeBorder(Palette.border).allowsHitTesting(false)
             }
+            // The press answers as soon as the finger lands, in the same
+            // short ease the tiles use, and not at all under Reduce Motion.
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -1345,7 +1376,7 @@ struct AccountScreen: View {
                                 }
                                 .padding(.horizontal, LedgerLayout.inset)
                             } else if profileUnavailable && !loadingProfile {
-                                LedgerProblem(message: "Your public profile could not be loaded.", retryLabel: "Try again") {
+                                LedgerProblem(message: "Your public profile could not be loaded.") {
                                     await loadProfile(refresh: true)
                                 }
                                 .padding(.horizontal, LedgerLayout.inset)
@@ -1605,6 +1636,12 @@ struct FriendProfileScreen: View {
                             await load(refresh: true)
                         }
                         .padding(.horizontal, LedgerLayout.inset)
+                    } else if let failure = status?.failure, !hasSavedProfile, !loading {
+                        // A profile with nothing kept still says why it could
+                        // not be read and offers the read again, the way the
+                        // reader's own Profile does.
+                        LedgerProblem(message: failure) { await load(refresh: true) }
+                            .padding(.horizontal, LedgerLayout.inset)
                     }
                     let listKinds = Kind.allCases.filter { profile.stats?.value.isListEmpty(for: $0) != true }
                     if !listKinds.isEmpty {
@@ -1842,14 +1879,11 @@ private struct FriendMediaListScreen: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } else if entries.isEmpty {
-                VStack(spacing: 6) {
-                    Label("No \(kind.rawValue) in this list", systemImage: kind == .anime ? "film" : "books.vertical")
-                        .font(.headline)
-                    Text("This list is empty on MyAnimeList.")
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
+                LedgerEmpty(
+                    title: "No \(kind.rawValue) in this list",
+                    symbol: kind == .anime ? "film" : "books.vertical",
+                    message: "This list is empty on MyAnimeList."
+                )
                 .padding(.vertical, 28)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -2200,7 +2234,7 @@ private struct ProfileStatsHeader: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .contentTransition(.numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: value)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: value)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -2379,7 +2413,7 @@ private struct ProfileStatisticsSection: View {
                         // Switching kind or waiting for the numbers counts them
                         // into place instead of swapping one string for another.
                         .contentTransition(.numericText())
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: item.value)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: item.value)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
@@ -2439,7 +2473,7 @@ private struct ProfileStatisticsSection: View {
                         .monospacedDigit()
                         .fontWeight(.medium)
                         .contentTransition(.numericText())
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: status.count)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: status.count)
                         .foregroundStyle(status.count == nil ? Color.secondary : Color.primary)
                 }
                 .font(.subheadline)
@@ -2471,6 +2505,8 @@ private struct ProfileStatisticsSection: View {
 
 struct AboutScreen: View {
     @Environment(Store.self) private var store
+    /// Whether the welcome tour is played again over this page.
+    @State private var playsTour = false
     private let credits = [
         Credit("MyAnimeList", "Account sign-in, lists, and personal anime suggestions", "https://myanimelist.net"),
         Credit("Tenrai", "Anime and manga catalog", "https://tenrai.org"),
@@ -2523,6 +2559,12 @@ struct AboutScreen: View {
         List {
             Section("App") {
                 LabeledContent("Version", value: version).listRowBackground(Color.clear)
+                Button {
+                    playsTour = true
+                } label: {
+                    row("Welcome tour", detail: "Walk through the app's menus again", symbol: "play.circle")
+                }
+                .listRowBackground(Color.clear)
                 Link(destination: URL(string: "https://github.com/jacobxhoang/aniswift")!) {
                     row("Aniswift on GitHub", detail: "Source code and iOS releases", symbol: "arrow.up.right")
                 }
@@ -2566,6 +2608,9 @@ struct AboutScreen: View {
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle("About Aniswift")
         .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(isPresented: $playsTour) {
+            WelcomeTour { playsTour = false }
+        }
     }
 
     private func row(_ title: String, detail: String, symbol: String) -> some View {
@@ -2613,6 +2658,385 @@ struct AboutScreen: View {
             self.detail = detail
             self.url = URL(string: url)!
         }
+    }
+}
+
+/// One thing a reader can do on a menu: the glyph that marks it and the
+/// line that names it.
+private struct TourPoint: Identifiable {
+    let symbol: String
+    let text: String
+    var id: String { symbol + text }
+
+    init(_ symbol: String, _ text: String) {
+        self.symbol = symbol
+        self.text = text
+    }
+}
+
+/// One page of the welcome tour: the menu it walks through, what the menu
+/// holds, and the three things a reader can do there.
+private struct TourPage: Identifiable {
+    let id: String
+    let symbols: [String]
+    let title: String
+    let detail: String
+    let points: [TourPoint]
+}
+
+/// The welcome tour the app opens on its first launch: one page for each
+/// menu the app keeps — the lists, the catalog, the Feed, the Profile and
+/// the Settings — so a reader who has just installed it knows where each
+/// one lives. The tour is shown once and never again on its own; About
+/// plays it again.
+struct WelcomeTour: View {
+    /// Called when the reader skips the tour or reaches its last page.
+    let finish: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(SettingKey.accent) private var accent = AccentChoice.white.rawValue
+    @State private var page = 0
+
+    private static let pages: [TourPage] = [
+        TourPage(
+            id: "welcome", symbols: ["book.closed"], title: "Welcome to Aniswift",
+            detail:
+                "Aniswift keeps your anime and manga as a ledger: the lists you track on MyAnimeList, the catalog to find more, and the pages to follow them.",
+            points: [
+                TourPoint("person.crop.circle", "Sign in with MyAnimeList to read and update your lists."),
+                TourPoint("globe", "The catalog, the news and every title page are public."),
+                TourPoint("arrow.counterclockwise", "This tour plays again from Settings, under About."),
+            ]),
+        TourPage(
+            id: "lists", symbols: ["tv", "books.vertical"], title: "Anime and Manga",
+            detail:
+                "Your two lists, grouped by status. Open a title for its details, cast, reviews and trailer, and swipe a row to move an episode or a chapter.",
+            points: [
+                TourPoint("magnifyingglass", "Search, sort and filter a list."),
+                TourPoint("arrow.left.and.right", "Swipe a row to add progress or remove a title."),
+                TourPoint("info.circle", "Open a title for its cast, reviews and trailer."),
+            ]),
+        TourPage(
+            id: "discover", symbols: ["safari"], title: "Discover",
+            detail:
+                "Search the catalog and browse what is airing this season, the rankings, and the genre, theme, studio and magazine pages.",
+            points: [
+                TourPoint("magnifyingglass", "Search anime and manga."),
+                TourPoint("chart.bar", "Browse releases and rankings."),
+                TourPoint("building.2", "Open a studio, a magazine or a genre."),
+            ]),
+        TourPage(
+            id: "feed", symbols: ["person.2"], title: "The Feed",
+            detail:
+                "Your friends' public updates in one list, beside MyAnimeList's news and the chapter and episode discussions of your own anime and manga.",
+            points: [
+                TourPoint("person.2", "Friends' recent updates, as they land."),
+                TourPoint("newspaper", "MyAnimeList's news, read in the app."),
+                TourPoint("bubble.left.and.bubble.right", "Discussions for the titles on your lists."),
+            ]),
+        TourPage(
+            id: "profile", symbols: ["person.crop.circle"], title: "Your Profile",
+            detail:
+                "Your statistics, friends, public favorites and custom lists, with your MyAnimeList profile a share away.",
+            points: [
+                TourPoint("chart.bar", "Your totals and statistics for both kinds."),
+                TourPoint("heart", "Favorites and custom lists."),
+                TourPoint("link", "Share a link to your profile."),
+            ]),
+        TourPage(
+            id: "settings", symbols: ["gearshape"], title: "Make it yours",
+            detail:
+                "Settings holds the accent, the appearance, the title language, in-app links and the lock — and your Home Screen and Lock Screen widgets draw your latest lists and your totals.",
+            points: [
+                TourPoint("paintpalette", "Accent, appearance and title language."),
+                TourPoint("lock", "A Face ID or passcode lock."),
+                TourPoint("square.grid.2x2", "Home Screen and Lock Screen widgets."),
+            ]),
+    ]
+
+    private var isLast: Bool { page >= Self.pages.count - 1 }
+
+    private var accentColor: Color {
+        (AccentChoice(rawValue: accent) ?? .white).color
+    }
+
+    /// The tour's one motion: a short snappy slide for the page, the step
+    /// line, the dots and the bar, and none of it under Reduce Motion, so
+    /// a reader who asked for less motion is turned to the next page at
+    /// once.
+    private var turnAnimation: Animation? {
+        reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0.05)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Palette.background.ignoresSafeArea()
+                TabView(selection: $page) {
+                    ForEach(Array(Self.pages.enumerated()), id: \.element.id) { index, item in
+                        pageView(item).tag(index)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                bottomBar
+            }
+            .navigationTitle("Step \(page + 1) of \(Self.pages.count)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Skip") { finish() }
+                        .opacity(isLast ? 0 : 1)
+                        .disabled(isLast)
+                        .accessibilityHidden(isLast)
+                        .accessibilityHint("Closes the tour")
+                }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: page)
+    }
+
+    /// The bottom bar floats over the page: the dots, the round Back and
+    /// the one prominent Next — the system's Liquid Glass on iOS 26, the
+    /// ledger's own controls before it — on a material that keeps the
+    /// page's text from running under them.
+    private var bottomBar: some View {
+        VStack(spacing: 12) {
+            dots
+            bottomButtons
+        }
+        .padding(.horizontal, LedgerLayout.inset)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea(edges: .bottom)
+        }
+    }
+
+    /// The two buttons of the bar: the system's glass merges them where
+    /// they sit close on iOS 26, and the ledger draws them apart before it.
+    @ViewBuilder
+    private var bottomButtons: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 12) {
+                HStack(spacing: 12) {
+                    backButton
+                    nextButton
+                }
+            }
+        } else {
+            HStack(spacing: 12) {
+                backButton
+                nextButton
+            }
+        }
+    }
+
+    /// The round Back: the system's own glass on iOS 26 and the ledger's
+    /// circle before it, with a press answer on either. It keeps its slot on
+    /// the first page so the bar never moves under the reader.
+    @ViewBuilder
+    private var backButton: some View {
+        let button =
+            Button {
+                goBack()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(.circle)
+            }
+            .scaleEffect(page > 0 ? 1 : 0.8)
+            .opacity(page > 0 ? 1 : 0)
+            .disabled(page == 0)
+            .accessibilityHidden(page == 0)
+            .accessibilityLabel("Back")
+            .animation(turnAnimation, value: page)
+
+        if #available(iOS 26.0, *) {
+            button
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+        } else {
+            button
+                .buttonStyle(LedgerTileButtonStyle())
+                .ledgerGlassCircle()
+        }
+    }
+
+    /// The one primary action: the system's prominent glass in the accent
+    /// on iOS 26 — the label in the shade the accent's canvas asks for —
+    /// and the ledger's capsule before it. The last page names it Get
+    /// Started.
+    @ViewBuilder
+    private var nextButton: some View {
+        if #available(iOS 26.0, *) {
+            Button {
+                advance()
+            } label: {
+                Text(isLast ? "Get Started" : "Next")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Palette.adaptive(.white, .black))
+                    .contentTransition(.opacity)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(accentColor)
+            .frame(maxWidth: 420)
+            .animation(turnAnimation, value: page)
+        } else {
+            Button {
+                advance()
+            } label: {
+                Text(isLast ? "Get Started" : "Next")
+                    .contentTransition(.opacity)
+                    .frame(maxWidth: .infinity)
+            }
+            .ledgerProminentButton()
+            .frame(maxWidth: 420)
+            .animation(turnAnimation, value: page)
+        }
+    }
+
+    /// The tour's place, one slot a page: the page the reader is on is a
+    /// bar in the accent and the rest are dots, every slot the same width so
+    /// the row never moves under the reader. The title names the step in
+    /// words, so the dots are hidden from VoiceOver.
+    private var dots: some View {
+        HStack(spacing: 6) {
+            ForEach(Self.pages.indices, id: \.self) { index in
+                ZStack {
+                    Circle()
+                        .fill(Palette.hairline)
+                        .frame(width: 6, height: 6)
+                        .opacity(index == page ? 0 : 1)
+                    Capsule()
+                        .fill(accentColor)
+                        .frame(width: 18, height: 6)
+                        .opacity(index == page ? 1 : 0)
+                }
+                .frame(width: 18, height: 6)
+            }
+        }
+        .animation(turnAnimation, value: page)
+        .accessibilityHidden(true)
+    }
+
+    private func advance() {
+        guard !isLast else {
+            finish()
+            return
+        }
+        turn(to: page + 1)
+    }
+
+    private func goBack() {
+        guard page > 0 else { return }
+        turn(to: page - 1)
+    }
+
+    /// Turns to another page and tells VoiceOver which page it opened, so a
+    /// reader who pressed Next or Back hears the new page instead of the
+    /// button they pressed. The page slides and the bar answers in the one
+    /// motion the tour uses, and the title names the step.
+    private func turn(to next: Int) {
+        withAnimation(turnAnimation) { page = next }
+        let item = Self.pages[next]
+        UIAccessibility.post(
+            notification: .pageScrolled,
+            argument: "\(item.title), step \(next + 1) of \(Self.pages.count)")
+    }
+
+    /// One page of the tour: the menu's glyphs in glass circles, its name,
+    /// what the menu holds, and the three things a reader can do there in a
+    /// glass panel, on a page that scrolls when the reader's type needs the
+    /// room.
+    private func pageView(_ item: TourPage) -> some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                HStack(spacing: 12) {
+                    ForEach(item.symbols, id: \.self) { symbol in
+                        glyphCircle(symbol)
+                    }
+                }
+                .accessibilityHidden(true)
+                .padding(.top, 8)
+                Text(item.title)
+                    .font(.title2.weight(.bold))
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                Text(item.detail)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 460)
+                pointPanel(item)
+                    .padding(.top, 6)
+            }
+            .padding(.horizontal, LedgerLayout.inset)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// The menu's glyph in the system's Liquid Glass on iOS 26 — a circle
+    /// the canvas shows through — and the ledger's quiet circle before it.
+    @ViewBuilder
+    private func glyphCircle(_ symbol: String) -> some View {
+        let glyph = Image(systemName: symbol)
+            .font(.system(size: 40, weight: .regular))
+            .frame(width: 96, height: 96)
+        if #available(iOS 26.0, *) {
+            glyph.glassEffect(.regular, in: .circle)
+        } else {
+            glyph
+                .background(Palette.surface, in: .circle)
+                .overlay { Circle().strokeBorder(Palette.hairline) }
+        }
+    }
+
+    /// The three things to do on a menu: the ledger's panel before iOS 26,
+    /// and the system's Liquid Glass on it, with the hairline between the
+    /// rows either way.
+    @ViewBuilder
+    private func pointPanel(_ item: TourPage) -> some View {
+        let rows = VStack(spacing: 0) {
+            ForEach(Array(item.points.enumerated()), id: \.element.id) { index, point in
+                if index > 0 {
+                    Divider()
+                        .overlay(Palette.hairline)
+                        .padding(.horizontal, 14)
+                }
+                pointRow(point)
+            }
+        }
+        .frame(maxWidth: 460)
+        if #available(iOS 26.0, *) {
+            rows.glassEffect(.regular, in: .rect(cornerRadius: LedgerLayout.panelRadius))
+        } else {
+            rows.ledgerPanel()
+        }
+    }
+
+    private func pointRow(_ point: TourPoint) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: point.symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(accentColor)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            Text(point.text)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
     }
 }
 

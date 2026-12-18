@@ -7,6 +7,9 @@ its own.
 
 ## Features
 
+- **Welcome tour** — the first launch opens on a short tour of the menus: Anime and Manga, Discover, the Feed, the
+  Profile and the Settings, one page each, with what it holds and what you can do there. The tour is skipped at
+  any step and plays again from **Settings → About**.
 - **Anime and Manga lists** — status groups, a Sort and Filter sheet for the order, direction, status, format
   and entry filters, search, pagination, swipe-to-update progress, swipe to
   remove, a full editor for scores, repeat counts, dates, notes and custom lists, and a way to start a rewatch of a
@@ -23,9 +26,11 @@ its own.
   and MyAnimeList's **News**, the list the official app opens its home feed on — each article with its categories,
   its picture, its time, who posted it and its comment count; a row opens the article in the app, its text, pictures
   and video read from the page — a MyAnimeList link in the text opens its own page in the app, a picture opens
-  full screen, and the video plays in the app — with the page itself a Safari tap away for its comments.
-  Signed in, the same list also carries the chapter and episode discussion topics the official app draws,
-  newest first with the articles.
+  full screen, and the video plays in the app — with the article's page a safari button away, opening in the
+  app's web view, for its comments.
+  Signed in, the same list also carries the chapter and episode discussion topics of your own anime and manga the
+  official app draws, posted in the last week, newest first with the articles, each opening on MyAnimeList in the
+  app's web view.
 - **Profile** — account statistics, friends, public favorites (anime, manga, characters and people), custom
   lists, and a share link to the MyAnimeList profile.
 - **Home Screen and Lock Screen widgets** — **Last Updated Anime** and **Last Updated Manga**, a medium card

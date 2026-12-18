@@ -6,6 +6,9 @@ final class ListNavigationTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        // The welcome tour opens on a first launch, so a fresh simulator is
+        // told it was already seen: the test walks the list, not the tour.
+        app.launchArguments += ["-aniswift.settings.tour.seen", "YES"]
         var lists: [Any] = []
         for kind in ["anime", "manga"] {
             let rows: [[String: Any]] = (1...40).map { id in
