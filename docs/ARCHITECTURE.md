@@ -44,7 +44,7 @@ configs). Those were deleted in `5fe096a "Retire the web app and remove review t
 
 | Path | Lines | Contents |
 | --- | ---: | --- |
-| `README.md` | 171 | Product overview: banner and badges, features, download channels, requirements, build steps, data sources, project structure, development notes, documentation and credits |
+| `README.md` | 109 | Product overview: banner and badges, features, download channels, setup, data sources, project structure, development notes, documentation links and credits |
 | `docs/PRODUCT.md` | 95 | Product record: platform, users, purpose, positioning, operating context, capabilities and constraints, brand commitments, evidence and principles |
 | `docs/DESIGN.md` | 175 | The interface's own reference: the world, colour and layout tokens with measured contrast, components, interaction, accessibility, copy rules and open items |
 | `docs/context-aniswift.md` | 38 | The design operating brief: users, product and constraints by reference, the ethical stance including the patterns this product refuses, what success means, and the open questions |
