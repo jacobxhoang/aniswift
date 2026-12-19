@@ -365,7 +365,7 @@ struct TitleScreen: View {
         // full-screen player; the card itself plays inline on a device running
         // iOS 26 and newer, where web views allow it.
         .fullScreenCover(isPresented: $showingTrailer) {
-            TrailerScreen(videoID: trailerVideoID ?? "", pageURL: trailerURL)
+            TrailerScreen(videoID: trailerVideoID ?? "")
         }
     }
 
@@ -921,9 +921,7 @@ struct TitleScreen: View {
                 // card, the card still opens the trailer in the screen
                 // `TrailerScreen` draws.
                 if trailerCardIsPlayable {
-                    YouTubeTrailerCard(
-                        videoID: videoID,
-                        pageURL: trailerURL ?? trailerWatchPage(videoID))
+                    YouTubeTrailerCard(videoID: videoID)
                 } else {
                     Button {
                         showingTrailer = true
@@ -949,11 +947,6 @@ struct TitleScreen: View {
     /// not build a player for it at all.
     private var trailerCardIsPlayable: Bool {
         trailerVideoID != nil && showsTrailer
-    }
-
-    /// The page YouTube plays the trailer on, for the link out of the card.
-    private func trailerWatchPage(_ videoID: String) -> URL? {
-        URL(string: "https://www.youtube.com/watch?v=\(videoID)")
     }
 
     private var trailerPoster: some View {
@@ -1397,24 +1390,25 @@ struct PosterScreen: View {
 }
 
 /// A trailer card on a title page: YouTube's own player in a 16:9 card, drawn
-/// the way Hako draws a trailer — the player fills the card with its thumbnail
-/// and play button, one tap starts playback in the card, and the card's
-/// full-screen button opens the native full-screen player. Leaving full screen
-/// returns to the card, which keeps its place on the page.
+/// the way Hako draws a trailer. The card shows the video's thumbnail and play
+/// button; tapping play goes straight to the native full-screen player, because
+/// inline playback is off, and leaving full screen returns to the card, which
+/// keeps its place on the page.
 struct YouTubeTrailerCard: View {
     let videoID: String
-    let pageURL: URL?
     /// The player is built once per card: the web view and its session are not
     /// rebuilt on every body pass, and the card holds whichever video it was
     /// first given.
     @State private var player: YouTubePlayer
 
-    init(videoID: String, pageURL: URL?) {
+    init(videoID: String) {
         self.videoID = videoID
-        self.pageURL = pageURL
+        // The configuration Hako gives its trailers: inline playback off, so a
+        // tap on play enters the native full-screen player at once, with
+        // Picture in Picture.
         let configuration = YouTubePlayer.Configuration(
             fullscreenMode: .system,
-            allowsInlineMediaPlayback: true,
+            allowsInlineMediaPlayback: false,
             allowsPictureInPictureMediaPlayback: true)
         _player = State(
             initialValue: YouTubePlayer(
@@ -1422,28 +1416,11 @@ struct YouTubeTrailerCard: View {
     }
 
     var body: some View {
-        ZStack {
-            if let pageURL {
-                YouTubePlayerView(player) { state in
-                    overlay(for: state)
-                }
-            }
+        YouTubePlayerView(player) { state in
+            overlay(for: state)
         }
         .aspectRatio(16 / 9, contentMode: .fit)
         .clipShape(.rect(cornerRadius: LedgerLayout.panelRadius))
-        .overlay(alignment: .topTrailing) {
-            if let pageURL {
-                Link(destination: pageURL) {
-                    Label("YouTube", systemImage: "arrow.up.right")
-                        .font(.footnote.weight(.semibold))
-                        .frame(minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .ledgerGlassButton()
-                .accessibilityLabel("Watch the trailer on YouTube")
-                .padding(8)
-            }
-        }
         .accessibilityElement(children: .contain)
     }
 
@@ -1488,50 +1465,40 @@ struct YouTubeTrailerCard: View {
 }
 
 /// A trailer — or a video a news article embeds — played inside the app, full
-/// screen: the glass X where a back button would sit, and the way out to
-/// YouTube. The player is YouTube's own iFrame player loaded the way Hako loads
-/// it through YouTubePlayerKit: the page is built from the iFrame API and
-/// opened against the app's bundle id as its origin — the referrer YouTube asks
-/// of an app's web view — so the video plays without "Error 153" and carries on
-/// in Picture in Picture. A tap on the video goes straight to the player at the
-/// screen's size — the video fills the screen and takes web full screen as soon
-/// as it is ready — so there is no boxed step in between, and leaving full
-/// screen closes the screen the way the system player's Done does. The kit
-/// reports its states, so the screen draws the loading and failure overlays a
-/// reader sees.
+/// screen: the glass X where a back button would sit. The player is YouTube's
+/// own iFrame player loaded the way Hako loads it through YouTubePlayerKit: the
+/// page is built from the iFrame API and opened against the app's bundle id as
+/// its origin — the referrer YouTube asks of an app's web view — so the video
+/// plays without "Error 153" and carries on in Picture in Picture. Playback
+/// goes straight to the native full-screen player: the screen watches the
+/// player's playback state and asks for web full screen the moment the video
+/// starts, so tapping play lands on the full-screen player with no boxed step
+/// in between, and leaving full screen closes the screen the way the system
+/// player's Done does. The kit reports its states, so the screen draws the
+/// loading and failure overlays a reader sees.
 struct TrailerScreen: View {
     @Environment(\.dismiss) private var dismiss
-    let pageURL: URL?
-    /// What the link out is called: "trailer" for a title's, "video" for the
-    /// one a news article embeds.
-    var pageLabel = "trailer"
     /// One player per screen, kept for as long as the screen is up, so the web
     /// view and its session are not rebuilt on every body pass.
     @State private var player: YouTubePlayer?
     /// Whether the video reached full screen, so leaving it closes the screen
     /// instead of dropping the reader back onto the player.
     @State private var wentFullScreen = false
+    /// Whether the video has started playing, so the full-screen request is
+    /// made once per start, not on every state the player reports.
+    @State private var askedForFullScreen = false
 
-    init(videoID: String, pageURL: URL?, pageLabel: String = "trailer") {
-        self.pageURL = pageURL
-        self.pageLabel = pageLabel
+    init(videoID: String) {
         // The same configuration Hako gives its trailers — no inline playback,
         // with Picture in Picture — and web full screen, which the screen asks
-        // for as soon as the player is ready: the iframe fills the screen
-        // rather than sitting in a 16:9 box first.
+        // for as soon as playback starts.
         let configuration = YouTubePlayer.Configuration(
             fullscreenMode: .web,
             allowsInlineMediaPlayback: false,
             allowsPictureInPictureMediaPlayback: true)
-        // The screen is only opened by a tap on the video, so the player starts
-        // the video itself rather than waiting for a second press on YouTube's
-        // play button.
-        let parameters = YouTubePlayer.Parameters(autoPlay: true)
         _player = State(
             initialValue: videoID.isEmpty
-                ? nil
-                : YouTubePlayer(
-                    source: .video(id: videoID), parameters: parameters, configuration: configuration))
+                ? nil : YouTubePlayer(source: .video(id: videoID), configuration: configuration))
     }
 
     var body: some View {
@@ -1542,14 +1509,20 @@ struct TrailerScreen: View {
                     overlay(for: state)
                 }
                 .ignoresSafeArea()
-                // As soon as the player is ready it goes straight to full
-                // screen and plays: tapping a trailer or a news video lands on
-                // the full-screen player, not on the boxed iframe.
-                .onReceive(player.statePublisher) { state in
-                    guard state.isReady else { return }
-                    Task {
-                        _ = try? await player.requestWebFullscreen()
-                        try? await player.play()
+                // The video starts by the reader's tap on the player's play
+                // button; as soon as it is playing the screen goes to full
+                // screen, so there is no boxed step between the tap and the
+                // native full-screen player.
+                .onReceive(player.playbackStatePublisher) { state in
+                    switch state {
+                    case .playing, .buffering:
+                        guard !askedForFullScreen else { return }
+                        askedForFullScreen = true
+                        Task { _ = try? await player.requestWebFullscreen() }
+                    case .paused, .ended, .unstarted, .cued:
+                        break
+                    default:
+                        break
                     }
                 }
                 // Leaving full screen closes the screen, so the reader returns
@@ -1588,19 +1561,6 @@ struct TrailerScreen: View {
             .accessibilityLabel("Close trailer")
             .padding(.leading, 12)
             .padding(.top, 6)
-        }
-        .overlay(alignment: .topTrailing) {
-            if let pageURL {
-                Link(destination: pageURL) {
-                    Label("YouTube", systemImage: "arrow.up.right")
-                        .font(.footnote.weight(.semibold))
-                        .frame(minHeight: 44)
-                }
-                .ledgerGlassButton()
-                .accessibilityLabel("Watch the \(pageLabel) on YouTube")
-                .padding(.trailing, 12)
-                .padding(.top, 6)
-            }
         }
         .statusBarHidden(true)
     }

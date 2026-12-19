@@ -3090,7 +3090,7 @@ struct NewsArticleScreen: View {
             case .photo(let url):
                 PosterScreen(url: url, symbol: "photo", label: "Picture")
             case .video(let id, let page):
-                TrailerScreen(videoID: id, pageURL: page, pageLabel: "video")
+                TrailerScreen(videoID: id)
             }
         }
         .task { await store.loadNewsBody(item) }
