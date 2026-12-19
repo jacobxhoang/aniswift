@@ -526,11 +526,16 @@ enum Palette {
     }
 
     static let background = adaptive(.white, .black)
-    static let surface = adaptive(UIColor(white: 0.95, alpha: 1), UIColor(white: 0.12, alpha: 1))
+    /// The fill of every container — a card, a panel, a settings row: the
+    /// system's own colour for content layered on the main background, the
+    /// grey-black iOS puts a card on the black canvas and the pale grey it puts
+    /// one on the white, so a container is a system surface in both appearances
+    /// and follows Increase Contrast.
+    static let surface = Color(uiColor: .secondarySystemBackground)
     static let sheet = adaptive(UIColor(white: 0.97, alpha: 1), UIColor(white: 0.08, alpha: 1))
-    /// The hairline around posters, panels and capsules. Both values clear the
-    /// 3:1 non-text floor against the canvas and a surface above it: 34% white
-    /// on the black, 42% black on the white.
+    /// The hairline around posters, capsules and dividers. Both values clear
+    /// the 3:1 non-text floor against the canvas and a surface above it: 34%
+    /// white on the black, 42% black on the white.
     static let hairline = adaptive(UIColor(white: 0, alpha: 0.42), UIColor(white: 1, alpha: 0.34))
     /// The edge of an active or selected control, one step above `hairline`:
     /// about 4.5:1 against a surface in either appearance, so a chosen chip or
@@ -553,15 +558,6 @@ enum Palette {
     static let progress = adaptive(
         UIColor(red: 0.03, green: 0.45, blue: 0.10, alpha: 1),
         UIColor(red: 0.03, green: 0.57, blue: 0.08, alpha: 1))
-    /// The lift on the Profile's two hero cards. Glass over the black canvas
-    /// reads almost as black as the page, so the cards are tinted a step up:
-    /// about the system's grouped card in dark, and a trace of black on the
-    /// white canvas so a card keeps an edge in light.
-    static let heroTint = adaptive(UIColor(white: 0, alpha: 0.055), UIColor(white: 1, alpha: 0.085))
-    /// The same lift, one step quieter, for every ordinary panel: a card that is
-    /// the same black as the page behind it carries no shape at all, and this is
-    /// what makes the app's surfaces read the way a system card does.
-    static let panelTint = adaptive(UIColor(white: 0, alpha: 0.03), UIColor(white: 1, alpha: 0.09))
 }
 
 enum LedgerLayout {
@@ -764,10 +760,9 @@ struct LedgerFailureBar: View {
 }
 
 extension View {
-    /// The app's primary action: the ledger's own capsule, with its label in
-    /// `Color.primary` so it stays readable in both appearances and at every
-    /// accent. The system's `.glassProminent` fills solid white under the White
-    /// accent in dark mode, which left a full-width bar with no readable label.
+    /// The app's primary action: an accent-tinted capsule in the shape the
+    /// system's prominent button draws, with the label in the shade the accent's
+    /// fill asks for, so it reads at every accent and in both appearances.
     func ledgerProminentButton() -> some View {
         buttonStyle(LedgerPrimaryButtonStyle())
     }
@@ -850,50 +845,23 @@ struct LedgerControlGlass: ViewModifier {
 }
 
 extension View {
-/// Every panel in the app shares one radius and one surface, so a card, a sort
-/// group and a notice line up instead of meeting at 12, 14 and 16. The fill is
-/// flat on every system: the glass backdrop lightened every panel to a grey the
-/// page never asked for.
+/// Every container in the app is the system's own card: the fill of
+/// `Palette.surface` — the system colour for content layered on the main
+/// background — with the same corners and no outline, so a card sets itself
+/// apart from the page by its fill alone, the way a system card does.
 func ledgerPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
-    // A flat card rather than glass: the glass's own backdrop lightened every
-    // panel to a grey the page never asked for, and one fill keeps a card the
-    // same shade in both appearances, so the signed-out panel reads darker
-    // than the page instead of lighter than it.
-    background(Palette.panelTint, in: .rect(cornerRadius: radius))
-        .overlay {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Palette.hairline)
-                .allowsHitTesting(false)
-        }
-}
-
-/// A card that must not be glass: a list of rows to read, or a group holding
-/// glass chips that would then sit on glass. It is the app's surface with the
-/// same hairline and the same corners as every panel, in both appearances and on
-/// every system, so a flat card and a glass one meet the reader the same way
-/// instead of one being a material, one a fill and one a fill without an edge.
-func ledgerFlatPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
     background(Palette.surface, in: .rect(cornerRadius: radius))
-        .overlay {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Palette.hairline)
-                .allowsHitTesting(false)
-        }
 }
 
-/// The Profile's two hero cards: a flat fill a shade below the page's ordinary
-/// panels, with the same hairline and continuous corners as every other card.
-/// Liquid Glass read as a light grey over the black page, while these two cards
-/// are the page's subject and are meant to sit darker than the surface under
-/// them.
-@ViewBuilder
+/// A card that holds a list of rows to read, or a group holding glass chips
+/// that would then sit on glass: the same native container as every panel.
+func ledgerFlatPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
+    ledgerPanel(radius: radius)
+}
+
+/// The Profile's two cards: the same native container as every other panel.
 func ledgerHeroPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
-    background(Palette.heroTint, in: .rect(cornerRadius: radius))
-        .overlay {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Palette.hairline)
-                .allowsHitTesting(false)
-        }
+    ledgerPanel(radius: radius)
 }
 
 /// The panel behind a notice: the copy a screen keeps while the provider is
@@ -907,25 +875,30 @@ func ledgerNoticePanel() -> some View {
 }
 }
 
+/// The app's primary action: an accent-tinted capsule shaped like the system's
+/// prominent button. The accent darkens on the light canvas and lightens on the
+/// dark one, so the label is white in the light appearance and black in the
+/// dark one, and it reads at every accent.
 private struct LedgerPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(SettingKey.accent) private var accent = AccentChoice.white.rawValue
+
+    private var accentColor: Color {
+        (AccentChoice(rawValue: accent) ?? .white).color
+    }
 
     func makeBody(configuration: Configuration) -> some View {
-        // The capsule and its label come from the palette, so the button reads
-        // in both appearances instead of being drawn in white on the black.
         configuration.label
             .font(.body.weight(.semibold))
-            .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
+            .foregroundStyle(isEnabled ? Palette.adaptive(.white, .black) : Color.secondary)
             .padding(.horizontal, 18)
             .padding(.vertical, 6)
             .frame(minHeight: 44)
-            .background(configuration.isPressed ? Palette.border : Palette.fill, in: .capsule)
-            .overlay {
-                Capsule().strokeBorder(Palette.border).allowsHitTesting(false)
-            }
+            .background(isEnabled ? accentColor : Palette.fill, in: .capsule)
             // The press answers as soon as the finger lands, in the same
             // short ease the tiles use, and not at all under Reduce Motion.
+            .opacity(configuration.isPressed ? 0.8 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
@@ -1392,9 +1365,16 @@ struct AccountScreen: View {
                     }
                     if preferences.shows(ProfileSection.friends) { friendsShelf }
                     customListsLink
-                    ForEach(Kind.allCases) { kind in
-                        let section = kind == .anime ? ProfileSection.favoriteAnime : ProfileSection.favoriteManga
-                        if preferences.shows(section) { favoriteShelf(kind) }
+                    // A shelf with no favorites is left out of the stack
+                    // rather than drawn empty: an EmptyView child still takes
+                    // a section gap, which opened the gap under the friends.
+                    ForEach(
+                        Kind.allCases.filter { kind in
+                            let section = kind == .anime ? ProfileSection.favoriteAnime : ProfileSection.favoriteManga
+                            return preferences.shows(section) && !(store.malFavorites[kind] ?? []).isEmpty
+                        }
+                    ) { kind in
+                        favoriteShelf(kind)
                     }
                     if preferences.shows(ProfileSection.favoriteCharacters) { favoriteCharactersShelf }
                     if preferences.shows(ProfileSection.favoritePeople) { favoritePeopleShelf }
@@ -1504,7 +1484,9 @@ struct AccountScreen: View {
     /// A friend reads as a person, not as a poster: a round portrait with the
     /// hairline the app gives artwork, and the handle under it at reading size,
     /// centred, so a long one wraps in the middle of its own tile instead of
-    /// running off the end of the row.
+    /// running off the end of the row. The handle takes the lines it needs and
+    /// no reserved second line, so a shelf of short handles ends under the
+    /// name rather than leaving a blank line before the next section.
     private func friendTile(_ friend: Friend) -> some View {
         NavigationLink(value: friend) {
             VStack(spacing: 8) {
@@ -1518,7 +1500,7 @@ struct AccountScreen: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .lineLimit(2, reservesSpace: true)
+                    .lineLimit(2)
                     .frame(width: friendTileWidth)
             }
             .frame(width: friendTileWidth)
@@ -1565,7 +1547,7 @@ struct AccountScreen: View {
                             Text(name(item))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(2, reservesSpace: true)
+                                .lineLimit(2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .frame(width: 88)
@@ -1660,7 +1642,7 @@ struct FriendProfileScreen: View {
                 }
                 friendsSection
                 recentUpdates
-                ForEach(Kind.allCases) { kind in
+                ForEach(Kind.allCases.filter { !(profile.favorites?.value[$0] ?? []).isEmpty }) { kind in
                     if let titles = profile.favorites?.value[kind], !titles.isEmpty {
                         Rail(name: "Favorite \(kind.rawValue)", titles: titles)
                     }
@@ -1706,7 +1688,7 @@ struct FriendProfileScreen: View {
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)
-                                    .lineLimit(2, reservesSpace: true)
+                                    .lineLimit(2)
                                     .frame(width: friendTileWidth)
                             }
                             .frame(width: friendTileWidth)
@@ -2661,96 +2643,52 @@ struct AboutScreen: View {
     }
 }
 
-/// One thing a reader can do on a menu: the glyph that marks it and the
-/// line that names it.
-private struct TourPoint: Identifiable {
-    let symbol: String
-    let text: String
-    var id: String { symbol + text }
-
-    init(_ symbol: String, _ text: String) {
-        self.symbol = symbol
-        self.text = text
-    }
-}
-
-/// One page of the welcome tour: the menu it walks through, what the menu
-/// holds, and the three things a reader can do there.
+/// One page of the welcome tour: the menu it walks through and the line
+/// that names it.
 private struct TourPage: Identifiable {
     let id: String
-    let symbols: [String]
+    let symbol: String
     let title: String
     let detail: String
-    let points: [TourPoint]
 }
 
-/// The welcome tour the app opens on its first launch: one page for each
-/// menu the app keeps — the lists, the catalog, the Feed, the Profile and
-/// the Settings — so a reader who has just installed it knows where each
-/// one lives. The tour is shown once and never again on its own; About
+/// The welcome tour the app opens on its first launch: one page for the app
+/// as a whole and one for each menu it keeps — the lists, the catalog, the
+/// Feed and the Profile — so a reader who has just installed it knows where
+/// each one lives. The tour is shown once and never again on its own; About
 /// plays it again.
 struct WelcomeTour: View {
     /// Called when the reader skips the tour or reaches its last page.
     let finish: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(SettingKey.accent) private var accent = AccentChoice.white.rawValue
     @State private var page = 0
 
     private static let pages: [TourPage] = [
         TourPage(
-            id: "welcome", symbols: ["book.closed"], title: "Welcome to Aniswift",
+            id: "welcome", symbol: "book.closed", title: "Welcome to Aniswift",
             detail:
-                "Aniswift keeps your anime and manga as a ledger: the lists you track on MyAnimeList, the catalog to find more, and the pages to follow them.",
-            points: [
-                TourPoint("person.crop.circle", "Sign in with MyAnimeList to read and update your lists."),
-                TourPoint("globe", "The catalog, the news and every title page are public."),
-                TourPoint("arrow.counterclockwise", "This tour plays again from Settings, under About."),
-            ]),
+                "Your anime and manga as a ledger: the lists you track on MyAnimeList, the catalog to find more, and the pages to follow them."
+        ),
         TourPage(
-            id: "lists", symbols: ["tv", "books.vertical"], title: "Anime and Manga",
+            id: "lists", symbol: "tv", title: "Anime and Manga",
             detail:
-                "Your two lists, grouped by status. Open a title for its details, cast, reviews and trailer, and swipe a row to move an episode or a chapter.",
-            points: [
-                TourPoint("magnifyingglass", "Search, sort and filter a list."),
-                TourPoint("arrow.left.and.right", "Swipe a row to add progress or remove a title."),
-                TourPoint("info.circle", "Open a title for its cast, reviews and trailer."),
-            ]),
+                "Your two lists, grouped by status: open a title for its details, or swipe a row to move an episode or a chapter."
+        ),
         TourPage(
-            id: "discover", symbols: ["safari"], title: "Discover",
+            id: "discover", symbol: "safari", title: "Discover",
             detail:
-                "Search the catalog and browse what is airing this season, the rankings, and the genre, theme, studio and magazine pages.",
-            points: [
-                TourPoint("magnifyingglass", "Search anime and manga."),
-                TourPoint("chart.bar", "Browse releases and rankings."),
-                TourPoint("building.2", "Open a studio, a magazine or a genre."),
-            ]),
+                "Search the catalog for anime and manga, and browse this season's releases, the rankings and the genres."
+        ),
         TourPage(
-            id: "feed", symbols: ["person.2"], title: "The Feed",
+            id: "feed", symbol: "person.2", title: "The Feed",
             detail:
-                "Your friends' public updates in one list, beside MyAnimeList's news and the chapter and episode discussions of your own anime and manga.",
-            points: [
-                TourPoint("person.2", "Friends' recent updates, as they land."),
-                TourPoint("newspaper", "MyAnimeList's news, read in the app."),
-                TourPoint("bubble.left.and.bubble.right", "Discussions for the titles on your lists."),
-            ]),
+                "Your friends' updates, MyAnimeList's news and the discussions for the titles on your lists."),
         TourPage(
-            id: "profile", symbols: ["person.crop.circle"], title: "Your Profile",
+            id: "profile", symbol: "person.crop.circle", title: "Your Profile",
             detail:
-                "Your statistics, friends, public favorites and custom lists, with your MyAnimeList profile a share away.",
-            points: [
-                TourPoint("chart.bar", "Your totals and statistics for both kinds."),
-                TourPoint("heart", "Favorites and custom lists."),
-                TourPoint("link", "Share a link to your profile."),
-            ]),
-        TourPage(
-            id: "settings", symbols: ["gearshape"], title: "Make it yours",
-            detail:
-                "Settings holds the accent, the appearance, the title language, in-app links and the lock — and your Home Screen and Lock Screen widgets draw your latest lists and your totals.",
-            points: [
-                TourPoint("paintpalette", "Accent, appearance and title language."),
-                TourPoint("lock", "A Face ID or passcode lock."),
-                TourPoint("square.grid.2x2", "Home Screen and Lock Screen widgets."),
-            ]),
+                "Your statistics, favorites and friends, with your MyAnimeList profile a share away."),
     ]
 
     private var isLast: Bool { page >= Self.pages.count - 1 }
@@ -2799,7 +2737,9 @@ struct WelcomeTour: View {
     /// The bottom bar floats over the page: the dots, the round Back and
     /// the one prominent Next — the system's Liquid Glass on iOS 26, the
     /// ledger's own controls before it — on a material that keeps the
-    /// page's text from running under them.
+    /// page's text from running under them, with a hairline along its top
+    /// edge so the bar keeps a boundary on the white canvas as well as the
+    /// black.
     private var bottomBar: some View {
         VStack(spacing: 12) {
             dots
@@ -2812,6 +2752,9 @@ struct WelcomeTour: View {
             Rectangle()
                 .fill(.ultraThinMaterial)
                 .ignoresSafeArea(edges: .bottom)
+        }
+        .overlay(alignment: .top) {
+            Divider().overlay(Palette.hairline).allowsHitTesting(false)
         }
     }
 
@@ -2950,36 +2893,32 @@ struct WelcomeTour: View {
             argument: "\(item.title), step \(next + 1) of \(Self.pages.count)")
     }
 
-    /// One page of the tour: the menu's glyphs in glass circles, its name,
-    /// what the menu holds, and the three things a reader can do there in a
-    /// glass panel, on a page that scrolls when the reader's type needs the
-    /// room.
+    /// One page of the tour: the menu's glyph in a glass circle, its name
+    /// and the one line that names what the menu holds, centred on the page
+    /// and scrolling when the reader's type needs the room. At the
+    /// accessibility sizes the glyph gives room back to the words, so the
+    /// heading and the sentence are read before the picture.
     private func pageView(_ item: TourPage) -> some View {
         ScrollView {
-            VStack(spacing: 18) {
-                HStack(spacing: 12) {
-                    ForEach(item.symbols, id: \.self) { symbol in
-                        glyphCircle(symbol)
-                    }
-                }
-                .accessibilityHidden(true)
-                .padding(.top, 8)
+            VStack(spacing: typeSize.isAccessibilitySize ? 14 : 18) {
+                glyphCircle(item.symbol)
+                    .accessibilityHidden(true)
                 Text(item.title)
                     .font(.title2.weight(.bold))
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                 Text(item.detail)
                     .font(.body)
+                    .lineSpacing(3)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 460)
-                pointPanel(item)
-                    .padding(.top, 6)
             }
             .padding(.horizontal, LedgerLayout.inset)
-            .padding(.bottom, 24)
+            .padding(.vertical, typeSize.isAccessibilitySize ? 16 : 24)
             .frame(maxWidth: .infinity)
+            .containerRelativeFrame(.vertical)
         }
         .scrollBounceBehavior(.basedOnSize)
     }
@@ -2989,8 +2928,10 @@ struct WelcomeTour: View {
     @ViewBuilder
     private func glyphCircle(_ symbol: String) -> some View {
         let glyph = Image(systemName: symbol)
-            .font(.system(size: 40, weight: .regular))
-            .frame(width: 96, height: 96)
+            .font(.system(size: typeSize.isAccessibilitySize ? 30 : 40, weight: .regular))
+            .frame(
+                width: typeSize.isAccessibilitySize ? 72 : 96,
+                height: typeSize.isAccessibilitySize ? 72 : 96)
         if #available(iOS 26.0, *) {
             glyph.glassEffect(.regular, in: .circle)
         } else {
@@ -2998,45 +2939,6 @@ struct WelcomeTour: View {
                 .background(Palette.surface, in: .circle)
                 .overlay { Circle().strokeBorder(Palette.hairline) }
         }
-    }
-
-    /// The three things to do on a menu: the ledger's panel before iOS 26,
-    /// and the system's Liquid Glass on it, with the hairline between the
-    /// rows either way.
-    @ViewBuilder
-    private func pointPanel(_ item: TourPage) -> some View {
-        let rows = VStack(spacing: 0) {
-            ForEach(Array(item.points.enumerated()), id: \.element.id) { index, point in
-                if index > 0 {
-                    Divider()
-                        .overlay(Palette.hairline)
-                        .padding(.horizontal, 14)
-                }
-                pointRow(point)
-            }
-        }
-        .frame(maxWidth: 460)
-        if #available(iOS 26.0, *) {
-            rows.glassEffect(.regular, in: .rect(cornerRadius: LedgerLayout.panelRadius))
-        } else {
-            rows.ledgerPanel()
-        }
-    }
-
-    private func pointRow(_ point: TourPoint) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: point.symbol)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(accentColor)
-                .frame(width: 22)
-                .accessibilityHidden(true)
-            Text(point.text)
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
     }
 }
 

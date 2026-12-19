@@ -7,9 +7,9 @@ its own.
 
 ## Features
 
-- **Welcome tour** — the first launch opens on a short tour of the menus: Anime and Manga, Discover, the Feed, the
-  Profile and the Settings, one page each, with what it holds and what you can do there. The tour is skipped at
-  any step and plays again from **Settings → About**.
+- **Welcome tour** — the first launch opens on a short tour of the menus: Anime and Manga, Discover, the Feed and the
+  Profile, one page each with a sentence on what it holds. The tour is skipped at any step and plays again from
+  **Settings → About**.
 - **Anime and Manga lists** — status groups, a Sort and Filter sheet for the order, direction, status, format
   and entry filters, search, pagination, swipe-to-update progress, swipe to
   remove, a full editor for scores, repeat counts, dates, notes and custom lists, and a way to start a rewatch of a

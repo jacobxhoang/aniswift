@@ -30,9 +30,9 @@ xcodebuild -project ios/Aniswift.xcodeproj -scheme Aniswift \
 | Feed | Two sections, Friends and News. Friends shows public friend updates: the first page shows the newest updates from a dozen friends, and scrolling brings the next page — more friends' recent updates, then older entries from their list pages — so the feed grows as you read instead of arriving whole. Tap a name or avatar to open a native profile. Tap a title or poster to see its details. News lists MyAnimeList's articles a page at a time, each with its categories, picture, time, author and comment count; a row opens the article in the app, its paragraphs, pictures and video read from the page — a MyAnimeList link in the text opens its own page in the app, a picture opens full screen, and the video plays in the app — with a safari button in the bar that opens the article's page in the app's web view for its comments. Signed in, the list also carries the chapter and episode discussion topics the forum's chapter and episode pages list for your own anime and manga, the ones posted in the last week, newest first with the articles, each opening on MyAnimeList in the app's web view. |
 | Profile | Your card names the account and puts its anime and manga totals on one line, with days watched and chapters read under them. Below it, one **Statistics** panel holds both kinds — pick Anime or Manga, and open or shut it to see the totals, the share each status takes and the counts. Then friends and public favorites, custom lists, sharing your MyAnimeList profile, **Settings → Profile** for what appears, and Settings from the toolbar gear. |
 
-The first launch opens on a welcome tour of the menus — Anime and Manga, Discover, the Feed, the Profile and the
-Settings — one page each, with a Skip, a Next and a **Get Started** on the last page. The tour is shown once;
-Settings → About → **Welcome tour** plays it again.
+The first launch opens on a welcome tour of the app and its menus — Welcome, Anime and Manga, Discover, the Feed
+and the Profile — one page each, with a Skip, a Next and a **Get Started** on the last page. The tour is shown
+once; Settings → About → **Welcome tour** plays it again.
 
 Friend profiles show public stats, recent list updates newest first, and favorite anime and manga. Tap a favorite
 or a recent update to open its title. Their own friends appear under the statistics as round portraits, and each one
@@ -100,10 +100,10 @@ app and are stored on this device; they are not per account and are never synced
 ### Appearance
 
 **Settings → Appearance** chooses **System** (the default, which follows the device), **Light** or **Dark**. Both
-appearances draw the same ledger: one hairline on every card, one accent, the same figures and corners. Every edge
-clears the platform's 3:1 non-text contrast on either canvas, and the accent you chose darkens on the white one so
-a link or a glyph stays readable. The poster viewer and the trailer stay black in both, because a picture is what
-they show.
+appearances draw the same ledger: one accent, the same figures and corners, and every card the system's own
+container — its secondary background, with no outline. Every edge clears the platform's 3:1 non-text contrast on
+either canvas, and the accent you chose darkens on the white one so a link or a glyph stays readable. The poster
+viewer and the trailer stay black in both, because a picture is what they show.
 
 ### Accent Color
 
@@ -314,9 +314,9 @@ depend on what the provider can retrieve. The next episodes AniList publishes ar
 launch; an entry older than ten minutes is asked for again while the saved one stays on screen, and Clear Cache
 leaves the file alone because it holds no user data.
 
-Every edge that carries a boundary — a poster's rim, a panel, a capsule, a divider — clears the platform's 3:1
-non-text contrast on the canvas and on a panel above it, in either appearance, and the edge of a chosen control sits a step above
-that. A title page's header poster follows Dynamic Type with the name under it, and a poster or a thumbnail stops
+Every edge that carries a boundary — a poster's rim, a capsule, a divider — clears the platform's 3:1 non-text
+contrast on the canvas and on a card above it, in either appearance, and the edge of a chosen control sits a step
+above that. Every card wears the system's own container colour, so the fill alone sets it apart and Increase Contrast reaches it. A title page's header poster follows Dynamic Type with the name under it, and a poster or a thumbnail stops
 growing at 1.4× so a page keeps its shape at the accessibility sizes. A list, Discover and the Feed carry a
 **Refresh** control in the bar, which reads the page again without scrolling back to the top. On a hardware
 keyboard, **Command-1** to **Command-5** choose a tab, **Command-R** refreshes, **Command-E** opens a title's

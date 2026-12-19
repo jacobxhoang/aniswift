@@ -1,3 +1,4 @@
+import Kingfisher
 import SwiftUI
 import UIKit
 import WebKit
@@ -3069,11 +3070,8 @@ struct NewsArticleScreen: View {
                         .textSelection(.enabled)
                 case .image(let url):
                     Button { cover = .photo(url) } label: {
-                        Rectangle()
-                            .fill(Palette.surface)
-                            .aspectRatio(16 / 9, contentMode: .fit)
-                            .overlay { Art(url: url, symbol: "photo") }
-                            .clipShape(.rect(cornerRadius: LedgerLayout.panelRadius))
+                        NewsPicture(url: url)
+                            .frame(maxWidth: .infinity)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -3134,12 +3132,7 @@ struct NewsArticleScreen: View {
             }
         }
         .padding(14)
-        .background(Palette.heroTint, in: .rect(cornerRadius: LedgerLayout.panelRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: LedgerLayout.panelRadius, style: .continuous)
-                .strokeBorder(Palette.hairline)
-                .allowsHitTesting(false)
-        }
+        .ledgerPanel()
         .contentShape(Rectangle())
     }
 
@@ -3155,6 +3148,38 @@ struct NewsArticleScreen: View {
             text[range].underlineStyle = .single
         }
         return text
+    }
+}
+
+/// A picture a news article draws: the whole picture at the article's width,
+/// its own proportions kept rather than cropped into a fixed 16:9 frame, so a
+/// tall chart and a wide banner both show everything the page put there. While
+/// it loads, or when it cannot be loaded, a 16:9 frame on the card's surface
+/// holds its place so the page keeps its shape.
+private struct NewsPicture: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let url: URL
+
+    var body: some View {
+        KFImage.url(url)
+            .placeholder { placeholder }
+            .onFailureView { placeholder }
+            .cancelOnDisappear(true)
+            .fade(duration: reduceMotion ? 0 : 0.18)
+            .resizable()
+            .scaledToFit()
+            .clipShape(.rect(cornerRadius: LedgerLayout.panelRadius))
+            .accessibilityHidden(true)
+    }
+
+    private var placeholder: some View {
+        Rectangle()
+            .fill(Palette.surface)
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .overlay {
+                Image(systemName: "photo").font(.title2).foregroundStyle(.secondary)
+            }
+            .accessibilityHidden(true)
     }
 }
 

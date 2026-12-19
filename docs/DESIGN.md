@@ -11,7 +11,7 @@ so precision and consistency outrank expression, and the brand lives in exact de
 ## The world: a cinema ledger
 
 Aniswift is a record book for what you have watched, drawn as a ledger rather than a shelf of artwork. Content
-sits on quiet cards edged with one hairline, and figures are set in monospaced digits under small uppercase
+sits on quiet cards of the system's own fill, and figures are set in monospaced digits under small uppercase
 labels. Posters are the only saturated colour on the page; everything else is ink at a few fixed strengths plus one
 accent the reader chooses. No gradients, no ornament, no second accent. A screen should read like a page of a ledger
 that happens to carry posters.
@@ -27,14 +27,15 @@ read.
 One accent at a time, chosen in Settings (White by default, plus eight others), applied as the tint to controls,
 links and the in-app browser. A choice that would vanish on one canvas darkens on the other, so White draws black
 in the light appearance, and the settings swatch keeps its dark shade in both so the row reads the same. Everything
-else comes from `Palette` in `AniswiftApp.swift`, which holds a light and a dark value for every token:
+else comes from `Palette` in `AniswiftApp.swift`, which holds the app's tokens: a light and a dark value for
+each of its own, and for a container's fill the system's own layered-content colour:
 
 | Token | Dark | Light | Use | Contrast on the canvas / on a surface |
 | --- | --- | --- | --- | --- |
 | `background` | black | white | every page | — |
-| `surface` | white 12% | black 5% | a card, a chip's fill source, an editor panel | — |
+| `surface` | `secondarySystemBackground` | `secondarySystemBackground` | every container: a card, a panel, a settings row, a chip's fill source | the system's container fill |
 | `sheet` | white 8% | black 3% | the editor sheet behind a system Form | — |
-| `hairline` | white 34% | black 42% | poster rims, panel edges, capsules, dividers | about 3:1 / 3:1 either way |
+| `hairline` | white 34% | black 42% | poster rims, capsules, dividers | about 3:1 / 3:1 either way |
 | `border` | white 46% | black 56% | an active or selected control | about 4.5:1 / 4.5:1 either way |
 | `fill` | white 12% | black 8% | behind a chip that is on | carries no boundary |
 | `airingBehind` | amber | amber, darkened | an aired episode is still unwatched | text-safe in both |
@@ -80,39 +81,34 @@ One component per job, drawn from `AniswiftApp.swift`:
   `LedgerTileButtonStyle`, reads as one VoiceOver element, and a poster's score is named out of ten. `TitleRow`
   takes an optional score, drawn as a star and a number under the note — the rating a friend gave a title on their
   list, styled like the reader's own rating row.
-- `ledgerPanel` — the one card: a flat fill of `Palette.panelTint`, a step of white in dark and a trace of black in
-  light, with the hairline and continuous corners of every panel. It was glass on iOS 26 until the glass backdrop
-  read as a light grey over the black page and every card lost its shade; one fill keeps a card the same surface in
-  both appearances. `LedgerProblem` and `SavedDataNote` are the notice family on top of it, and `LedgerFailureBar`
-  is the app's own failure at the bottom edge with a Dismiss.
-- `ledgerFlatPanel` — the card for long-form reading: a group of rows, a group holding glass chips, or a form's
-  field group. `Palette.surface`, with the same hairline and continuous corners as `ledgerPanel`, in both
-  appearances and on every system. Every card is now `ledgerPanel` (floating), `ledgerHeroPanel` (the Profile's
-  two) or `ledgerFlatPanel` (reading), and a card edge is always drawn with `RoundedRectangle(style: .continuous)`
-  to match the continuous fill underneath it.
+- `ledgerPanel` — the one container, and the system's own card: `Palette.surface` (`secondarySystemBackground`,
+  the colour iOS layers on the main background), with continuous corners and no outline, so the fill alone sets a
+  card apart from the page as a native card does, in both appearances and with Increase Contrast. `ledgerFlatPanel`
+  (a list of rows, a group holding glass chips, a form's field group) and `ledgerHeroPanel` (the Profile's two
+  cards) draw the same container under their own names. `LedgerProblem` and `SavedDataNote` are the notice family
+  on top of it, and `LedgerFailureBar` is the app's own failure at the bottom edge with a Dismiss.
 - `ledgerGlassButton`, `ledgerGlassBadge`, `ledgerGlassCircle`, `ledgerProminentButton` — the controls, on
-  Liquid Glass for iOS 26 and a material or bordered fallback below it. Primary actions keep the ledger's capsule:
-  `.glassProminent` turns solid white under the White accent in dark mode, so the label disappears.
+  Liquid Glass for iOS 26 and a material or bordered fallback below it. The primary action is an accent-tinted
+  capsule shaped like the system's prominent button, its label white on the light appearance and black on the
+  dark one — the shade each accent's fill asks for; the tour's `.glassProminent` keeps that label too.
 - `LedgerControlGlass` — a title page's status buttons and facet chips, with the same glass and shape on both;
   `FilterChipGlass` and `LedgerGlassBar` give the filter sheet's chips and the list's Undo bar the same surface.
   Navigation-bar buttons keep the system's own glass; adding `ledgerGlassCircle` to a toolbar button draws a second
   ring around it. A `GlassEffectContainer` around a whole screen is not used: it took the navigation bar's
   background away and let the large title overlap the first card.
-- `ledgerHeroPanel` — the Profile's identity card and statistics panel: a flat fill of `Palette.heroTint`, one
-  shade below the ordinary panels, with the same hairline and continuous corners as every card. Liquid Glass read
-  as a light grey over the black page, while these two cards are the page's subject and are meant to sit darker
-  than the surface under them.
 - `KindSwitch` was tried and removed: the Profile statistics' anime/manga choice is the system's segmented picker,
   which already draws its own Liquid Glass on iOS 26. A control drawn by hand in the ledger's fill looked like an
   app-shaped imitation of a system control, and nothing about the two choices needed one.
 - `FilterChip` — a choice that is on says so with a checkmark as well as a fill.
 - `WelcomeTour` — the tour the first launch opens on, in a navigation stack of its own: the step is the title
-  ("Step 1 of 6") and **Skip** is the toolbar's button. One page per menu, the menu's symbols in glass circles,
-  its name, what it holds, and its three points in a glass panel, each with its own glyph and a hairline divider.
-  The bottom bar floats over the page on a material: equal-width dots, a round glass Back and one prominent glass
-  Next that turns into **Get Started**, the two buttons merging in a `GlassEffectContainer`. On iOS 17 through 25
-  the circles, the panel and the buttons fall back to the ledger's own fills. A turn is one snappy slide, all of
-  it off under Reduce Motion. The tour shows once; About plays it again.
+  ("Step 1 of 5") and **Skip** is the toolbar's button. Five pages — Welcome, Anime and Manga, Discover, the Feed
+  and the Profile — one glyph in a glass circle, the page's name and one sentence on what it holds, centred on the
+  page and scrolling when the reader's type needs the room; at the accessibility sizes the glyph gives room back to
+  the words (72 points and a 30-point symbol, the page tightened) and the sentence keeps a line's air. The bottom
+  bar floats over the page on a material with a hairline along its top edge: equal-width dots, a round glass Back
+  and one prominent glass Next that turns into **Get Started**, the two merging in a `GlassEffectContainer`. On
+  iOS 17 through 25 the circle and the buttons fall back to the ledger's own fills. A turn is one snappy slide, all
+  of it off under Reduce Motion. The tour shows once; About plays it again.
 - `ListStatusHeader` — a status group's heading, with its count and its collapsed state.
 
 Glass belongs to the controls that float above a page — status buttons, facet chips, the filter sheet's chips, the
