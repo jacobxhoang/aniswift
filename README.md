@@ -49,8 +49,9 @@ reads the groups its signature carries and falls back to `group.org.aniswift.ios
 1. Open `ios/Aniswift.xcodeproj` in Xcode 26.
 2. Select the **Aniswift** scheme and an iPhone or iPad simulator, then press Run. For a physical device, pick your
    team under **Signing & Capabilities** first.
-3. Cover art and avatars load through [Kingfisher](https://github.com/onevcat/Kingfisher), which Xcode resolves on the
-   first build; there are no other dependencies.
+3. Cover art and avatars load through [Kingfisher](https://github.com/onevcat/Kingfisher), and trailers and embedded
+   videos play through [YouTubePlayerKit](https://github.com/SvenTiigi/YouTubePlayerKit); Xcode resolves both on the
+   first build.
 
 Command-line simulator build:
 
@@ -105,5 +106,6 @@ docs/                        Architecture, design, product and decision docs
 ## Credits
 
 - [Kingfisher](https://github.com/onevcat/Kingfisher) for image loading and caching.
+- [YouTubePlayerKit](https://github.com/SvenTiigi/YouTubePlayerKit) for trailers and embedded YouTube videos.
 - [MyAnimeList](https://myanimelist.net), [Jikan](https://jikan.moe), Jikan Edge, [Tenrai](https://api.tenrai.org/v1)
   and [AniList](https://anilist.co) for the data the app reads.

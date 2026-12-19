@@ -1,7 +1,7 @@
 import Combine
 import Kingfisher
 import SwiftUI
-import WebKit
+import YouTubePlayerKit
 
 /// One number in a title's header: a label over its value. A statistic the
 /// provider has no value for is never drawn, so the row never shows a column of
@@ -593,6 +593,15 @@ struct TitleScreen: View {
                 .accessibilityLabel("Checking session")
             } else if store.account == nil {
                 SignInButton()
+            } else if #available(iOS 26.0, *) {
+                // On iOS 26 the three controls share one glass container, so the
+                // system merges their shapes the way it merges the tour's buttons.
+                GlassEffectContainer(spacing: 8) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { listControls(saved) }
+                        VStack(spacing: 8) { listControls(saved) }
+                    }
+                }
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { listControls(saved) }
@@ -1365,43 +1374,44 @@ struct PosterScreen: View {
 
 /// A trailer — or a video a news article embeds — played inside the app, full
 /// screen: the video letterboxed on the app's black, the glass X where a back
-/// button would sit, and the way out to YouTube for a video that refuses to
-/// play in an embed. YouTube publishes no stream an AVPlayer can open, so the
-/// player is its embed page in a web view, which still plays here rather than
-/// in a browser.
+/// button would sit, and the way out to YouTube. The player is YouTube's own
+/// iFrame player loaded the way Hako loads it through YouTubePlayerKit: the page
+/// is built from the iFrame API and opened against the app's bundle id as its
+/// origin — the referrer YouTube asks of an app's web view — so the video plays
+/// without "Error 153", opens in the system's full-screen player on a tap and
+/// carries on in Picture in Picture. The kit reports its states, so the screen
+/// draws the loading and failure overlays a reader sees.
 struct TrailerScreen: View {
     @Environment(\.dismiss) private var dismiss
-    let videoID: String
     let pageURL: URL?
     /// What the link out is called: "trailer" for a title's, "video" for the
     /// one a news article embeds.
     var pageLabel = "trailer"
+    /// One player per screen, kept for as long as the screen is up, so the web
+    /// view and its session are not rebuilt on every body pass.
+    @State private var player: YouTubePlayer?
 
-    /// What YouTube asks of an app's web view since its 2025 change: a
-    /// referrer whose host is the app's own bundle id. A web view sends no
-    /// Referer by default, and without one the player refuses to start with
-    /// "Error 153 — Video player configuration error".
-    private static let referrer = "https://\((Bundle.main.bundleIdentifier ?? "org.aniswift.ios").lowercased())"
-
-    private var embedURL: URL? {
-        guard !videoID.isEmpty else { return nil }
-        var components = URLComponents(string: "https://www.youtube.com/embed/\(videoID)")
-        components?.queryItems = [
-            URLQueryItem(name: "playsinline", value: "1"),
-            URLQueryItem(name: "autoplay", value: "1"),
-            URLQueryItem(name: "rel", value: "0"),
-            URLQueryItem(name: "modestbranding", value: "1"),
-            URLQueryItem(name: "origin", value: Self.referrer),
-        ]
-        return components?.url
+    init(videoID: String, pageURL: URL?, pageLabel: String = "trailer") {
+        self.pageURL = pageURL
+        self.pageLabel = pageLabel
+        // The same configuration Hako gives its trailers: the video opens in the
+        // system's full-screen player on tap, and continues in Picture in Picture.
+        let configuration = YouTubePlayer.Configuration(
+            allowsInlineMediaPlayback: false,
+            allowsPictureInPictureMediaPlayback: true)
+        _player = State(
+            initialValue: videoID.isEmpty
+                ? nil : YouTubePlayer(source: .video(id: videoID), configuration: configuration))
     }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let embedURL {
-                TrailerWebView(url: embedURL, referrer: Self.referrer)
-                    .aspectRatio(16 / 9, contentMode: .fit)
+            if let player {
+                YouTubePlayerView(player) { state in
+                    overlay(for: state)
+                }
+                .aspectRatio(16 / 9, contentMode: .fit)
             } else {
                 LedgerEmpty(
                     title: "No trailer", symbol: "film",
@@ -1439,34 +1449,46 @@ struct TrailerScreen: View {
         }
         .statusBarHidden(true)
     }
-}
 
-/// The embed page in a web view with no scrolling of its own, so the video
-/// plays in place and fills the letterbox the screen gives it. The request
-/// carries the app's referrer, which YouTube requires of an app's web view.
-private struct TrailerWebView: UIViewRepresentable {
-    let url: URL
-    let referrer: String
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.allowsInlineMediaPlayback = true
-        // A trailer a reader asked for should start on its own, so playback
-        // needs no second tap inside the page.
-        configuration.mediaTypesRequiringUserActionForPlayback = []
-        let web = WKWebView(frame: .zero, configuration: configuration)
-        web.isOpaque = false
-        web.backgroundColor = .black
-        web.scrollView.isScrollEnabled = false
-        web.scrollView.backgroundColor = .black
-        var request = URLRequest(url: url)
-        request.setValue(referrer, forHTTPHeaderField: "Referer")
-        request.setValue(referrer, forHTTPHeaderField: "origin")
-        web.load(request)
-        return web
+    /// What sits over the player while it loads or after it fails, drawn the
+    /// way Hako draws the kit's states: a spinner on the black while the player
+    /// is idle, nothing once it is ready, and a reload control with a line
+    /// naming the failure for every error but a video its owner keeps off
+    /// embeds — that one is left to YouTube's own message inside the player.
+    @ViewBuilder
+    private func overlay(for state: YouTubePlayer.State) -> some View {
+        switch state {
+        case .idle:
+            ZStack {
+                Color.black
+                ProgressView().tint(.white)
+            }
+        case .ready, .error(.embeddedVideoPlayingNotAllowed):
+            EmptyView()
+        case .error:
+            ZStack {
+                Color.black
+                VStack(spacing: 12) {
+                    Button {
+                        Task { try? await player?.reload() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .ledgerGlassCircle()
+                    .accessibilityLabel("Reload the video")
+                    Text("Could not load the video.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .contain)
+            }
+        }
     }
-
-    func updateUIView(_ web: WKWebView, context: Context) {}
 }
 
 /// The shape of a title page before its payload lands: poster, title, action

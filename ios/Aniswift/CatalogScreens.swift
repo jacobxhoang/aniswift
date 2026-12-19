@@ -181,6 +181,8 @@ struct ListsScreen: View {
     /// Observation tracks the reads, so the singleton is held, not wrapped.
     private let schedules = AiringScheduleCache.shared
     @AppStorage(SettingKey.titleLanguage) private var titleLanguage = TitleLanguage.english.rawValue
+    /// Whether a list row still names the next episode of an airing anime.
+    @AppStorage(SettingKey.shows("lists.airing")) private var showsAiring = true
     let kind: Kind
     @State private var collapsed: Set<String> = []
     @State private var query = ""
@@ -642,9 +644,11 @@ struct ListsScreen: View {
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("My rating \(item.rating) out of ten")
                     }
-                    if let airing = item.title.nextAiring(
-                        schedule: schedules.schedule(for: item.title.malID)
-                    ) {
+                    if showsAiring,
+                        let airing = item.title.nextAiring(
+                            schedule: schedules.schedule(for: item.title.malID)
+                        )
+                    {
                         airingLine(airing, progress: item.progress)
                     }
                 }
@@ -1132,6 +1136,8 @@ struct DiscoverScreen: View {
     @State private var finishedLoadingShelves = false
     @State private var failedShelves: Set<DiscoverShelf> = []
     @State private var searchKind: Kind = .anime
+    /// The shelves Settings → Hide Sections leaves out, read when they change.
+    @State private var preferences = SectionsPreferences()
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var searchTerm: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1191,6 +1197,9 @@ struct DiscoverScreen: View {
             }
         }
         .task { if !finishedLoadingShelves { await loadShelves() } }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            preferences = SectionsPreferences()
+        }
     }
 
     private var browse: some View {
@@ -1199,7 +1208,10 @@ struct DiscoverScreen: View {
                 if loading && shelves.isEmpty {
                     DiscoverSkeleton()
                 } else {
-                    ForEach(DiscoverShelf.allCases) { shelf in
+                    let visible = DiscoverShelf.allCases.filter {
+                        preferences.shows("discover.\($0.rawValue)")
+                    }
+                    ForEach(visible) { shelf in
                         if let titles = shelves[shelf], !titles.isEmpty {
                             PosterShelf(
                                 heading: shelf.heading, titles: Array(titles.prefix(14)), isDiscoverShelf: true
@@ -1211,7 +1223,12 @@ struct DiscoverScreen: View {
                             }
                         }
                     }
-                    if loading {
+                    if visible.isEmpty {
+                        LedgerEmpty(
+                            title: "Discover hidden", symbol: "eye.slash",
+                            message: "Turn shelves back on in Settings → Hide Sections."
+                        )
+                    } else if loading {
                         DiscoverSkeleton()
                     } else if shelves.values.allSatisfy(\.isEmpty) {
                         LedgerEmpty(
@@ -1239,7 +1256,10 @@ struct DiscoverScreen: View {
     private func loadShelves(refresh: Bool = false) async {
         loading = true
         defer { loading = false }
-        let pending = DiscoverShelf.allCases.filter { refresh || shelves[$0] == nil || failedShelves.contains($0) }
+        let pending = DiscoverShelf.allCases.filter {
+            preferences.shows("discover.\($0.rawValue)")
+                && (refresh || shelves[$0] == nil || failedShelves.contains($0))
+        }
         let api = store.api
         let batchSize = 3
         for start in stride(from: 0, to: pending.count, by: batchSize) {
@@ -2487,6 +2507,20 @@ struct FriendsScreen: View {
     /// Which of the Feed's two lists is drawn: the reader's friends, or
     /// MyAnimeList's news, which the official app opens its home feed on.
     @State private var section = FeedSection.friends
+    /// The Feed's lists Settings → Hide Sections leaves out, read when they
+    /// change, so a hidden list is left out of the picker and its pages.
+    @State private var preferences = SectionsPreferences()
+
+    private var visibleSections: [FeedSection] {
+        FeedSection.allCases.filter { preferences.shows("feed.\($0.rawValue)") }
+    }
+
+    /// The list the Feed draws: the chosen one while it still shows, else the
+    /// first one that does.
+    private var shownSection: FeedSection {
+        let sections = visibleSections
+        return sections.contains(section) ? section : (sections.first ?? .friends)
+    }
 
     var body: some View {
         // A ScrollView, not a List: List resolves a row that contains links as a
@@ -2494,22 +2528,33 @@ struct FriendsScreen: View {
         // instead of the title. Plain links own their hit areas here.
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                Picker("Feed", selection: $section) {
-                    ForEach(FeedSection.allCases) { Text($0.label).tag($0) }
+                let sections = visibleSections
+                if sections.count > 1 {
+                    Picker("Feed", selection: $section) {
+                        ForEach(sections) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .padding(.horizontal, LedgerLayout.inset)
+                    .padding(.vertical, 10)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(.horizontal, LedgerLayout.inset)
-                .padding(.vertical, 10)
-                switch section {
-                case .friends:
-                    friendsContent
-                case .news:
-                    newsContent
-                        // The discussions are read and drawn in the News
-                        // tab alone, so they are asked for when that tab is
-                        // shown and never while the friends feed loads.
-                        .task(id: store.account?.id) { await store.loadNewsTopics() }
+                if sections.isEmpty {
+                    LedgerEmpty(
+                        title: "Feed hidden", symbol: "eye.slash",
+                        message: "Turn Friends or News back on in Settings → Hide Sections."
+                    )
+                    .padding(rowInsets)
+                } else {
+                    switch shownSection {
+                    case .friends:
+                        friendsContent
+                    case .news:
+                        newsContent
+                            // The discussions are read and drawn in the News
+                            // tab alone, so they are asked for when that tab is
+                            // shown and never while the friends feed loads.
+                            .task(id: store.account?.id) { await store.loadNewsTopics() }
+                    }
                 }
             }
         }
@@ -2522,11 +2567,11 @@ struct FriendsScreen: View {
                     if isRefreshing {
                         ProgressView()
                     } else {
-                        Label(section == .friends ? "Refresh friends feed" : "Refresh news",
+                        Label(shownSection == .friends ? "Refresh friends feed" : "Refresh news",
                               systemImage: "arrow.clockwise")
                     }
                 }
-                .accessibilityLabel(section == .friends ? "Refresh friends feed" : "Refresh news")
+                .accessibilityLabel(shownSection == .friends ? "Refresh friends feed" : "Refresh news")
                 .disabled(isRefreshing)
                 // The same press and the same shortcut as the list and
                 // Discover, so the three tabs answer a keyboard alike.
@@ -2670,11 +2715,11 @@ struct FriendsScreen: View {
     }
 
     private var isRefreshing: Bool {
-        section == .friends ? store.loadingFriends : store.loadingNews
+        shownSection == .friends ? store.loadingFriends : store.loadingNews
     }
 
     private func refresh() async {
-        switch section {
+        switch shownSection {
         case .friends:
             guard store.account != nil else { return }
             await store.loadFriends(reset: true)
@@ -2886,7 +2931,7 @@ private enum NewsFeedEntry: Identifiable {
 
 /// The two lists the Feed tab holds: the reader's friends' activity, and
 /// MyAnimeList's news, which the official app opens its home feed on.
-private enum FeedSection: String, CaseIterable, Identifiable {
+enum FeedSection: String, CaseIterable, Identifiable {
     case friends
     case news
 

@@ -20,7 +20,6 @@
 		A00000000000000000000042 /* Kingfisher in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000041 /* Kingfisher */; };
 		A00000000000000000000044 /* Kingfisher-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000043 /* Kingfisher-LICENSE.txt */; };
 		A00000000000000000000053 /* DecodingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000050 /* DecodingTests.swift */; };
-		A00000000000000000000153 /* ListNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000150 /* ListNavigationTests.swift */; };
 		A00000000000000000000054 /* TitleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000051 /* TitleTests.swift */; };
 		A00000000000000000000055 /* ActivityDateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000052 /* ActivityDateTests.swift */; };
 		A00000000000000000000062 /* Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000061 /* Persistence.swift */; };
@@ -28,6 +27,7 @@
 		A00000000000000000000066 /* StoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000065 /* StoreTests.swift */; };
 		A00000000000000000000068 /* CallbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000067 /* CallbackTests.swift */; };
 		A0000000000000000000006A /* StackLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000069 /* StackLinkTests.swift */; };
+		A00000000000000000000153 /* ListNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000150 /* ListNavigationTests.swift */; };
 		D2220D0B6EB9424CB96EFE2D /* AniswiftWidgetExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CAEAE65CC2AA6ABCE165091 /* AniswiftWidgetExtension.swift */; };
 /* End PBXBuildFile section */
 
@@ -86,16 +86,16 @@
 		A00000000000000000000038 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
 		A00000000000000000000043 /* Kingfisher-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Kingfisher-LICENSE.txt"; sourceTree = "<group>"; };
 		A00000000000000000000050 /* DecodingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecodingTests.swift; sourceTree = "<group>"; };
-		A00000000000000000000150 /* ListNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListNavigationTests.swift; sourceTree = "<group>"; };
 		A00000000000000000000051 /* TitleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitleTests.swift; sourceTree = "<group>"; };
 		A00000000000000000000052 /* ActivityDateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityDateTests.swift; sourceTree = "<group>"; };
 		A00000000000000000000056 /* AniswiftTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = AniswiftTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		A00000000000000000000156 /* AniswiftUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = AniswiftUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000061 /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
 		A00000000000000000000063 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A00000000000000000000065 /* StoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTests.swift; sourceTree = "<group>"; };
 		A00000000000000000000067 /* CallbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallbackTests.swift; sourceTree = "<group>"; };
 		A00000000000000000000069 /* StackLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StackLinkTests.swift; sourceTree = "<group>"; };
+		A00000000000000000000150 /* ListNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListNavigationTests.swift; sourceTree = "<group>"; };
+		A00000000000000000000156 /* AniswiftUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = AniswiftUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B0E3D872DBEDEA16CB743229 /* Info.plist */ = {isa = PBXFileReference; explicitFileType = text.plist; lastKnownFileType = text.plist.xml; name = Info.plist; path = Info.plist; sourceTree = "<group>"; };
 		D1A519FDA6DE701EEE769E7C /* Aniswift.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = Aniswift.entitlements; path = Aniswift/Aniswift.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -225,6 +225,7 @@
 			);
 			name = AniswiftWidgetExtension;
 			packageProductDependencies = (
+				6B963368728908FF56CDB241 /* YouTubePlayerKit */,
 			);
 			productName = AniswiftWidgetExtension;
 			productReference = 1FE80425AB210E4477EBFEF2 /* AniswiftWidgetExtension.appex */;
@@ -247,6 +248,7 @@
 			name = Aniswift;
 			packageProductDependencies = (
 				A00000000000000000000041 /* Kingfisher */,
+				C2C3594B13CD86A97EA397E4 /* YouTubePlayerKit */,
 			);
 			productName = Aniswift;
 			productReference = A00000000000000000000011 /* Aniswift.app */;
@@ -309,6 +311,7 @@
 			mainGroup = A00000000000000000000001;
 			packageReferences = (
 				A00000000000000000000040 /* XCRemoteSwiftPackageReference "Kingfisher" */,
+				F737D83089839E75320AA616 /* XCRemoteSwiftPackageReference "YouTubePlayerKit" */,
 			);
 			productRefGroup = A00000000000000000000003 /* Products */;
 			projectDirPath = "";
@@ -558,24 +561,6 @@
 			};
 			name = Debug;
 		};
-		A0000000000000000000015D /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = org.aniswift.iosUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = Aniswift;
-			};
-			name = Debug;
-		};
 		A0000000000000000000005E /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -592,10 +577,26 @@
 			};
 			name = Release;
 		};
+		A0000000000000000000015D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.aniswift.iosUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Aniswift;
+			};
+			name = Debug;
+		};
 		A0000000000000000000015E /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				PRODUCT_BUNDLE_IDENTIFIER = org.aniswift.iosUITests;
@@ -667,13 +668,31 @@
 				version = 8.12.0;
 			};
 		};
+		F737D83089839E75320AA616 /* XCRemoteSwiftPackageReference "YouTubePlayerKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/SvenTiigi/YouTubePlayerKit.git";
+			requirement = {
+				kind = exactVersion;
+				version = 2.0.5;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		6B963368728908FF56CDB241 /* YouTubePlayerKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F737D83089839E75320AA616 /* XCRemoteSwiftPackageReference "YouTubePlayerKit" */;
+			productName = YouTubePlayerKit;
+		};
 		A00000000000000000000041 /* Kingfisher */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A00000000000000000000040 /* XCRemoteSwiftPackageReference "Kingfisher" */;
 			productName = Kingfisher;
+		};
+		C2C3594B13CD86A97EA397E4 /* YouTubePlayerKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F737D83089839E75320AA616 /* XCRemoteSwiftPackageReference "YouTubePlayerKit" */;
+			productName = YouTubePlayerKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

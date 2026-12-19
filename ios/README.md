@@ -5,7 +5,8 @@ MyAnimeList for accounts and personal lists, Tenrai for catalog data, and Jikan 
 public friend activity.
 
 Cover art and avatars use [Kingfisher](https://github.com/onevcat/Kingfisher) for image loading and memory and
-disk caching, decoded at the size they are drawn. Xcode resolves the package on the first build.
+disk caching, decoded at the size they are drawn. Trailers and embedded YouTube videos play through
+[YouTubePlayerKit](https://github.com/SvenTiigi/YouTubePlayerKit). Xcode resolves both packages on the first build.
 
 ## Run on a Mac
 

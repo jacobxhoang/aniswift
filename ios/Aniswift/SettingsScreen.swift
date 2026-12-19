@@ -183,6 +183,12 @@ enum SettingKey {
     static func profile(_ section: String) -> String {
         "aniswift.settings.profile.\(section)"
     }
+
+    /// Whether a section the reader may hide still shows: a key never written
+    /// shows, as `PreferenceToggle` defaults to on.
+    static func shows(_ section: String) -> String {
+        "aniswift.settings.sections.\(section)"
+    }
 }
 
 /// Section names used inside `SettingKey.detail`.
@@ -311,6 +317,12 @@ struct SettingsScreen: View {
                     // A settings row is its title alone, so the screen says what
                     // the switches decide and the rows say which group.
                     SettingsRow(icon: "rectangle.3.group", title: "Expand Sections on Launch")
+                }
+                .settingsRow()
+                NavigationLink {
+                    SectionsSettingsScreen()
+                } label: {
+                    SettingsRow(icon: "eye.slash", title: "Hide Sections")
                 }
                 .settingsRow()
                 NavigationLink {
@@ -772,6 +784,59 @@ struct LockSettingsScreen: View {
 /// Which list groups a fresh list opens with: a group that is on is open when a
 /// list is built, and one that is off starts shut and can still be opened by
 /// hand for that visit. Both kinds answer the same switch.
+/// What the app may hide: one switch for every Discover shelf, the Feed's two
+/// lists and the next-episode line under a list row. Every switch starts on, so
+/// a reader who has not touched one keeps every section.
+struct SectionsSettingsScreen: View {
+    var body: some View {
+        List {
+            Section("Discover") {
+                ForEach(DiscoverShelf.allCases) { shelf in
+                    PreferenceToggle(shelf.rawValue, key: SettingKey.shows("discover.\(shelf.rawValue)"))
+                }
+            }
+            Section("Feed") {
+                ForEach(FeedSection.allCases) { section in
+                    PreferenceToggle(section.label, key: SettingKey.shows("feed.\(section.rawValue)"))
+                }
+            }
+            Section {
+                PreferenceToggle("Next episode in lists", key: SettingKey.shows("lists.airing"))
+            } header: {
+                Text("Lists")
+            } footer: {
+                Text("A hidden section is left out of its page until its switch is turned back on.")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Palette.background.ignoresSafeArea())
+        .navigationTitle("Hide Sections")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Every section's hide switch, read once: a screen reads its values from here
+/// on each body pass instead of through one `@AppStorage` wrapper per switch.
+struct SectionsPreferences: Equatable {
+    private var hidden: Set<String> = []
+
+    init() {
+        let defaults = UserDefaults.standard
+        let keys =
+            DiscoverShelf.allCases.map { "discover.\($0.rawValue)" }
+            + FeedSection.allCases.map { "feed.\($0.rawValue)" }
+            + ["lists.airing"]
+        var hidden: Set<String> = []
+        for key in keys where defaults.object(forKey: SettingKey.shows(key)) as? Bool == false {
+            hidden.insert(key)
+        }
+        self.hidden = hidden
+    }
+
+    func shows(_ section: String) -> Bool { !hidden.contains(section) }
+}
+
 struct LaunchSectionsScreen: View {
     var body: some View {
         List {

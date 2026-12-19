@@ -876,12 +876,20 @@ struct LedgerControlGlass: ViewModifier {
 }
 
 extension View {
-/// Every container in the app is the system's own card: the fill of
-/// `Palette.surface` — the system colour for content layered on the main
-/// background — with the same corners and no outline, so a card sets itself
-/// apart from the page by its fill alone, the way a system card does.
+/// Every container in the app is the system's own card: on iOS 26 the system's
+/// Liquid Glass draws the surface, so a card carries the same translucency,
+/// rim and response to what sits behind it as the bars and buttons around it;
+/// on iOS 17 through 25 the same container is `Palette.surface` — the system
+/// colour for content layered on the main background — with the same corners
+/// and no outline, so a card sets itself apart from the page by its fill alone,
+/// the way a system card does.
+@ViewBuilder
 func ledgerPanel(radius: CGFloat = LedgerLayout.panelRadius) -> some View {
-    background(Palette.surface, in: .rect(cornerRadius: radius))
+    if #available(iOS 26.0, *) {
+        glassEffect(.regular, in: .rect(cornerRadius: radius))
+    } else {
+        background(Palette.surface, in: .rect(cornerRadius: radius))
+    }
 }
 
 /// A card that holds a list of rows to read, or a group holding glass chips
@@ -2346,11 +2354,6 @@ private struct ProfileStatistics: View {
                 Text("Statistics")
                     .font(.headline)
                     .foregroundStyle(Color.primary)
-                Spacer(minLength: 8)
-                Text(headline(kind: kind, details: details))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
@@ -2361,16 +2364,6 @@ private struct ProfileStatistics: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 2)
         .ledgerHeroPanel()
-    }
-
-    private func headline(kind: Kind, details: ProfileMediaStats) -> String {
-        var parts: [String] = []
-        let total = kind.statuses.compactMap { details.statusCounts[$0] }.reduce(0, +)
-        if total > 0 { parts.append("\(total.formatted()) \(total == 1 ? "title" : "titles")") }
-        if let score = details.meanScore, score > 0 {
-            parts.append(score.ledgerDecimal(2...2))
-        }
-        return parts.joined(separator: " · ")
     }
 }
 
@@ -2613,6 +2606,10 @@ struct AboutScreen: View {
             Section("Open-source libraries") {
                 Link(destination: URL(string: "https://github.com/onevcat/Kingfisher")!) {
                     row("Kingfisher", detail: "Image loading and caching · MIT License", symbol: "arrow.up.right")
+                }
+                .listRowBackground(Color.clear)
+                Link(destination: URL(string: "https://github.com/SvenTiigi/YouTubePlayerKit")!) {
+                    row("YouTubePlayerKit", detail: "YouTube videos · MIT License", symbol: "arrow.up.right")
                 }
                 .listRowBackground(Color.clear)
             }

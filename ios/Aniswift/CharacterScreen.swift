@@ -376,6 +376,8 @@ struct PersonScreen: View {
     @State private var failed = false
     @State private var showingAllRoles = false
     @State private var expandedCredits: Set<Kind> = []
+    /// Whether a long biography is drawn whole rather than its first few lines.
+    @State private var biographyExpanded = false
     /// English names for this person's credits and voiced roles, resolved in one
     /// batched request per kind instead of a detail request per row.
     @State private var creditNames: [String: String] = [:]
@@ -404,20 +406,7 @@ struct PersonScreen: View {
                 header.padding(.horizontal, LedgerLayout.inset)
                 if let profile {
                     if let about = profile.string("about", "biography") {
-                        // The credit line a biography ends with reads as a
-                        // footnote under the prose, the way a character's does.
-                        let split = BiographyCredit.split(about)
-                        // The prose and its links take the page's own inset, the
-                        // way a character's biography does: without it the text
-                        // ran to the screen's edge under the name.
-                        VStack(alignment: .leading, spacing: 6) {
-                            BiographyText(text: split.body)
-                            if let credit = split.credit {
-                                Text(credit).font(.footnote).foregroundStyle(.secondary)
-                            }
-                            Divider().padding(.top, 6)
-                        }
-                        .padding(.horizontal, LedgerLayout.inset)
+                        biography(about)
                     }
                     if !roles.isEmpty { roleList }
                     ForEach(Kind.allCases) { kind in creditList(kind) }
@@ -517,6 +506,32 @@ struct PersonScreen: View {
             Text(value).font(.subheadline.weight(.semibold))
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// A person's biography: the prose with its links and spoilers, the credit
+    /// line as a footnote under it the way a character's does, and a control
+    /// that folds a long one to its first few lines so the roles and credits
+    /// below stay in reach.
+    private func biography(_ about: String) -> some View {
+        let split = BiographyCredit.split(about)
+        let long = split.body.count > 280 || CharacterBiography.parts(of: split.body).count > 1
+        return VStack(alignment: .leading, spacing: 6) {
+            BiographyText(
+                text: split.body,
+                collapsedLines: long && !biographyExpanded ? 4 : nil)
+            if let credit = split.credit {
+                Text(credit).font(.footnote).foregroundStyle(.secondary)
+            }
+            if long {
+                ShowAllButton(title: biographyExpanded ? "Show less" : "Show more") {
+                    biographyExpanded.toggle()
+                }
+                .accessibilityHint(
+                    biographyExpanded ? "Collapses this biography" : "Shows the rest of this biography")
+            }
+            Divider().padding(.top, 6)
+        }
+        .padding(.horizontal, LedgerLayout.inset)
     }
 
     private func summary(_ about: String) -> some View {
@@ -886,17 +901,21 @@ private struct PortraitCard: View {
 /// sometimes with the closing bracket on a line of its own — are never drawn.
 private struct BiographyText: View {
     let text: String
+    /// How many lines a collapsed biography keeps, or nil to show it whole.
+    var collapsedLines: Int? = nil
     @State private var revealed: Set<Int> = []
     private let parts: [CharacterBiography.Part]
 
-    init(text: String) {
+    init(text: String, collapsedLines: Int? = nil) {
         self.text = text
+        self.collapsedLines = collapsedLines
         parts = CharacterBiography.parts(of: text)
     }
 
     var body: some View {
+        let visible = collapsedLines == nil ? parts : Array(parts.prefix(1))
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(parts) { part in
+            ForEach(visible) { part in
                 if part.isSpoiler, !revealed.contains(part.id) {
                     // The button is the whole of the hidden state: a line above
                     // it said the same thing twice for every spoiler in a bio.
@@ -906,8 +925,9 @@ private struct BiographyText: View {
                 } else {
                     Text(BiographyLinks.attributed(part.text))
                         .lineSpacing(3)
+                        .lineLimit(collapsedLines)
                         .textSelection(.enabled)
-                    if part.isSpoiler {
+                    if part.isSpoiler, collapsedLines == nil {
                         Button("Hide spoiler") { revealed.remove(part.id) }
                             .font(.footnote.weight(.semibold))
                             .buttonStyle(.borderless)

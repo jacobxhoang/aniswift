@@ -82,21 +82,23 @@ One component per job, drawn from `AniswiftApp.swift`:
   `LedgerTileButtonStyle`, reads as one VoiceOver element, and a poster's score is named out of ten. `TitleRow`
   takes an optional score, drawn as a star and a number under the note — the rating a friend gave a title on their
   list, styled like the reader's own rating row.
-- `ledgerPanel` — the one container, and the system's own card: `Palette.surface` (`secondarySystemBackground`,
-  the colour iOS layers on the main background), with continuous corners and no outline, so the fill alone sets a
-  card apart from the page as a native card does, in both appearances and with Increase Contrast. `ledgerFlatPanel`
-  (a list of rows, a group holding glass chips, a form's field group) and `ledgerHeroPanel` (the Profile's two
-  cards) draw the same container under their own names. `LedgerProblem` and `SavedDataNote` are the notice family
-  on top of it, and `LedgerFailureBar` is the app's own failure at the bottom edge with a Dismiss.
+- `ledgerPanel` — the one container, and the system's own surface: on iOS 26 the system's Liquid Glass
+  (`.glassEffect(.regular, in: .rect(cornerRadius:))`) draws it, so a card carries the same translucency, rim and
+  response to what sits behind it as the bars and buttons around it; on iOS 17 through 25 it is `Palette.surface`
+  (`secondarySystemBackground`, the colour iOS layers on the main background) with continuous corners and no outline.
+  `ledgerFlatPanel` (a list of rows, a group holding glass chips, a form's field group) and `ledgerHeroPanel` (the
+  Profile's two cards) draw the same container under their own names. `LedgerProblem` and `SavedDataNote` are the
+  notice family on top of it, and `LedgerFailureBar` is the app's own failure at the bottom edge with a Dismiss.
 - `ledgerGlassButton`, `ledgerGlassBadge`, `ledgerGlassCircle`, `ledgerProminentButton` — the controls, on
   Liquid Glass for iOS 26 and a material or bordered fallback below it. The primary action is an accent-tinted
   capsule shaped like the system's prominent button, its label white on the light appearance and black on the
   dark one — the shade each accent's fill asks for; the tour's `.glassProminent` keeps that label too.
 - `LedgerControlGlass` — a title page's status buttons and facet chips, with the same glass and shape on both;
   `FilterChipGlass` and `LedgerGlassBar` give the filter sheet's chips and the list's Undo bar the same surface.
-  Navigation-bar buttons keep the system's own glass; adding `ledgerGlassCircle` to a toolbar button draws a second
-  ring around it. A `GlassEffectContainer` around a whole screen is not used: it took the navigation bar's
-  background away and let the large title overlap the first card.
+  The title page's status, progress and score controls share one `GlassEffectContainer` on iOS 26 so the system
+  merges their shapes. Navigation-bar buttons keep the system's own glass; adding `ledgerGlassCircle` to a toolbar
+  button draws a second ring around it. A `GlassEffectContainer` around a whole screen is not used: it took the
+  navigation bar's background away and let the large title overlap the first card.
 - `KindSwitch` was tried and removed: the Profile statistics' anime/manga choice is the system's segmented picker,
   which already draws its own Liquid Glass on iOS 26. A control drawn by hand in the ledger's fill looked like an
   app-shaped imitation of a system control, and nothing about the two choices needed one.
@@ -112,10 +114,12 @@ One component per job, drawn from `AniswiftApp.swift`:
   of it off under Reduce Motion. The tour shows once; About plays it again.
 - `ListStatusHeader` — a status group's heading, with its count and its collapsed state.
 
-Glass belongs to the controls that float above a page — status buttons, facet chips, the filter sheet's chips, the
-Undo bar, badges and circles — never to a card or a reading surface: panels, summaries, biographies, lists of rows
-and settings groups are flat fills so text stays the subject. Every glass control has a material or bordered
-fallback on iOS 17 through 25, so a downgrade in appearance never changes a layout or a touch target.
+Glass is the app's material on iOS 26: every container, control, badge and circle takes it, and the system's
+navigation bar and tab bar take it on their own. The cards read through to what sits behind them, so a floating
+control still wears its own callout glass (`LedgerControlGlass`) where it would otherwise sit on a glass card
+as one sheet. Settings groups stay the system's own grouped sections. Every glass control has a solid `Palette.surface`
+fill or a material fallback on iOS 17 through 25, so a downgrade in appearance never changes a layout or a touch
+target.
 
 An empty state is the system's `ContentUnavailableView`, drawn through `LedgerEmpty`, so every page states it
 the same way: what is missing, one line of why, and the step out of it (the catalog, the search cleared, Clear
