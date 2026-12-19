@@ -143,9 +143,10 @@ line beside the clock.
   driven by `Store.succeeded()` and `Store.failed()` when a save lands or a request fails — no view reaches for a
   UIKit generator of its own.
 - Every load paints the page's shape: `SkeletonBlock` placeholders stand in for a title page, the lists,
-  Discover, the Feed, the Profile's two cards, a studio's, a magazine's, a character's and a person's page, a
-  catalogue, a stack, an AniList list and the next page of any list — a spinner stays only inside the toolbar's
-  Refresh and the sign-in button while they run.
+  Discover, the Feed, the Profile's two cards and its friends rail, a friend's profile and their Recent list
+  updates, a friend's list (`TitleRowSkeleton` rows), a studio's, a magazine's, a character's and a person's
+  page, a catalogue, a stack, an AniList list and the next page of any list — a spinner stays only inside the
+  toolbar's Refresh and the sign-in button while they run.
 - A switch is the platform's own: its track keeps the system green whatever the accent is, because the accent
   colours the app's controls and a white track under a white knob reads as a blank capsule.
 - A page that reads itself again shows the system's own pull-to-refresh spinner; a list's first load draws

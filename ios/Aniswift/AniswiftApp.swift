@@ -479,6 +479,55 @@ struct SkeletonLoadRow: View {
     }
 }
 
+/// The skeleton of a `TitleRow`: the 40-point thumbnail and the three lines a
+/// friend's list draws — the name, the status and its progress, and the score.
+/// A friend's list is read as `TitleRow`s rather than as the list tab's larger
+/// rows, so its loading rows take this shape instead of `SkeletonLoadRow`'s.
+struct TitleRowSkeleton: View {
+    var showsScore = true
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SkeletonBlock(height: 56, width: 40, radius: LedgerLayout.rowRadius)
+            VStack(alignment: .leading, spacing: 4) {
+                SkeletonBlock(height: 15, width: 170)
+                SkeletonBlock(height: 12, width: 110)
+                if showsScore { SkeletonBlock(height: 12, width: 36) }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// A shelf of friends before its list is read: the heading and the round
+/// portraits a friends rail draws, each with the name line under it. The
+/// Profile's shelf and a friend's own Friends rail share it.
+struct FriendsRailSkeleton: View {
+    let avatarSize: CGFloat
+    let tileWidth: CGFloat
+    var count = 3
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SkeletonBlock(height: 17, width: 64)
+            HStack(spacing: 14) {
+                ForEach(0..<count, id: \.self) { _ in
+                    VStack(spacing: 8) {
+                        SkeletonBlock(height: avatarSize, width: avatarSize, radius: avatarSize / 2)
+                        SkeletonBlock(height: 12, width: tileWidth * 0.62)
+                    }
+                    .frame(width: tileWidth)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, LedgerLayout.inset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading friends")
+    }
+}
+
 /// A link to a service whose own app can answer it. The app is tried first, and
 /// the page opens when nothing handles it, so a reader without the app installed
 /// gets the website instead of an error. The bundle's URL scheme needs no entry in
@@ -1353,6 +1402,9 @@ struct AccountScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loadingProfile = false
     @State private var profileUnavailable = false
+    /// Whether the friends rail is still being read, so its shelf holds a
+    /// skeleton until the list answers.
+    @State private var loadingFriendsRail = false
     /// Every Profile toggle, read once and refreshed when Settings writes one.
     @State private var preferences = ProfilePreferences()
 
@@ -1523,6 +1575,8 @@ struct AccountScreen: View {
                     }
                 }
             }
+        } else if loadingFriendsRail {
+            FriendsRailSkeleton(avatarSize: friendAvatarSize, tileWidth: friendTileWidth)
         }
     }
 
@@ -1626,6 +1680,8 @@ struct AccountScreen: View {
 
     private func loadFriendsRail(_ user: Account) async {
         guard preferences.shows(ProfileSection.friends), store.friends.isEmpty else { return }
+        loadingFriendsRail = true
+        defer { if store.account?.id == user.id { loadingFriendsRail = false } }
         try? await store.fetchFriends(user)
     }
 }
@@ -1647,6 +1703,12 @@ struct FriendProfileScreen: View {
     @State private var loadingUpdates = false
     @State private var friendFriends: [Friend]?
     @State private var loadingFriends = false
+    /// Whether a long list of recent updates is drawn whole rather than its
+    /// first few rows, so the friend's favorites below stay in reach.
+    @State private var updatesExpanded = false
+
+    /// The rows a friend's recent updates draw before Show more.
+    private static let updatesPreview = 5
 
     var body: some View {
         ScrollView {
@@ -1712,7 +1774,9 @@ struct FriendProfileScreen: View {
     }
 
     /// The friend's own friends, each opening their profile. Only a public
-    /// friends list is read, so this needs nothing of the other account.
+    /// friends list is read, so this needs nothing of the other account. The
+    /// rail holds a shelf of portraits while the list is read, the same shape
+    /// the friends answer with.
     @ViewBuilder
     private var friendsSection: some View {
         if let friendFriends, !friendFriends.isEmpty {
@@ -1746,6 +1810,8 @@ struct FriendProfileScreen: View {
                 }
             }
             .padding(.horizontal, LedgerLayout.inset)
+        } else if friendFriends == nil, loadingFriends {
+            FriendsRailSkeleton(avatarSize: friendAvatarSize, tileWidth: friendTileWidth)
         }
     }
 
@@ -1771,8 +1837,9 @@ struct FriendProfileScreen: View {
                         await loadUpdates(refresh: true)
                     }
                 }
+                let shown = updatesExpanded ? updates : Array(updates.prefix(Self.updatesPreview))
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(updates) { update in
+                    ForEach(shown) { update in
                         PreferredTitle(title: update.title) { title, name in
                             NavigationLink(value: title) {
                                 HStack(spacing: 12) {
@@ -1794,6 +1861,14 @@ struct FriendProfileScreen: View {
                             }
                             .buttonStyle(LedgerTileButtonStyle())
                         }
+                    }
+                }
+                if updates.count > Self.updatesPreview {
+                    ShowAllButton(
+                        title: updatesExpanded
+                            ? "Show fewer" : "Show all \(updates.count) updates"
+                    ) {
+                        updatesExpanded.toggle()
                     }
                 }
             } else if !updatesUnavailable {
@@ -1906,8 +1981,16 @@ private struct FriendMediaListScreen: View {
                     .padding(.vertical, 12)
                     .listRowBackground(Color.clear)
             } else if nextPage != nil {
-                VStack(spacing: 6) {
-                    SkeletonLoadRow(label: "Loading \(kind.rawValue) list")
+                VStack(alignment: .leading, spacing: 10) {
+                    // The rows are `TitleRow`s, so the placeholders are their
+                    // shape: a 40-point thumbnail and the name, status and
+                    // score lines beside it.
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(0..<5, id: \.self) { _ in TitleRowSkeleton() }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading \(kind.rawValue) list")
                     if let listTotal, entries.count < listTotal {
                         Text("\(entries.count) of \(listTotal) titles")
                             .font(.caption)
@@ -1915,7 +1998,8 @@ private struct FriendMediaListScreen: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.vertical, 3)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } else if entries.isEmpty {

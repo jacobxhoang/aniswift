@@ -1399,9 +1399,15 @@ struct TrailerScreen: View {
         let configuration = YouTubePlayer.Configuration(
             allowsInlineMediaPlayback: false,
             allowsPictureInPictureMediaPlayback: true)
+        // The screen is only opened by a tap on the video, so the player starts
+        // the video itself rather than waiting for a second press on YouTube's
+        // play button.
+        let parameters = YouTubePlayer.Parameters(autoPlay: true)
         _player = State(
             initialValue: videoID.isEmpty
-                ? nil : YouTubePlayer(source: .video(id: videoID), configuration: configuration))
+                ? nil
+                : YouTubePlayer(
+                    source: .video(id: videoID), parameters: parameters, configuration: configuration))
     }
 
     var body: some View {
