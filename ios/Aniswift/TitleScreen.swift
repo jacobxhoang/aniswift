@@ -1,6 +1,7 @@
 import Combine
 import Kingfisher
 import SwiftUI
+import WebKit
 import YouTubePlayerKit
 
 /// One number in a title's header: a label over its value. A statistic the
@@ -1373,14 +1374,17 @@ struct PosterScreen: View {
 }
 
 /// A trailer — or a video a news article embeds — played inside the app, full
-/// screen: the video letterboxed on the app's black, the glass X where a back
-/// button would sit, and the way out to YouTube. The player is YouTube's own
-/// iFrame player loaded the way Hako loads it through YouTubePlayerKit: the page
-/// is built from the iFrame API and opened against the app's bundle id as its
-/// origin — the referrer YouTube asks of an app's web view — so the video plays
-/// without "Error 153", opens in the system's full-screen player on a tap and
-/// carries on in Picture in Picture. The kit reports its states, so the screen
-/// draws the loading and failure overlays a reader sees.
+/// screen: the glass X where a back button would sit, and the way out to
+/// YouTube. The player is YouTube's own iFrame player loaded the way Hako loads
+/// it through YouTubePlayerKit: the page is built from the iFrame API and
+/// opened against the app's bundle id as its origin — the referrer YouTube asks
+/// of an app's web view — so the video plays without "Error 153" and carries on
+/// in Picture in Picture. A tap on the video goes straight to the player at the
+/// screen's size — the video fills the screen and takes web full screen as soon
+/// as it is ready — so there is no boxed step in between, and leaving full
+/// screen closes the screen the way the system player's Done does. The kit
+/// reports its states, so the screen draws the loading and failure overlays a
+/// reader sees.
 struct TrailerScreen: View {
     @Environment(\.dismiss) private var dismiss
     let pageURL: URL?
@@ -1390,13 +1394,19 @@ struct TrailerScreen: View {
     /// One player per screen, kept for as long as the screen is up, so the web
     /// view and its session are not rebuilt on every body pass.
     @State private var player: YouTubePlayer?
+    /// Whether the video reached full screen, so leaving it closes the screen
+    /// instead of dropping the reader back onto the player.
+    @State private var wentFullScreen = false
 
     init(videoID: String, pageURL: URL?, pageLabel: String = "trailer") {
         self.pageURL = pageURL
         self.pageLabel = pageLabel
-        // The same configuration Hako gives its trailers: the video opens in the
-        // system's full-screen player on tap, and continues in Picture in Picture.
+        // The same configuration Hako gives its trailers — no inline playback,
+        // with Picture in Picture — and web full screen, which the screen asks
+        // for as soon as the player is ready: the iframe fills the screen
+        // rather than sitting in a 16:9 box first.
         let configuration = YouTubePlayer.Configuration(
+            fullscreenMode: .web,
             allowsInlineMediaPlayback: false,
             allowsPictureInPictureMediaPlayback: true)
         // The screen is only opened by a tap on the video, so the player starts
@@ -1417,7 +1427,32 @@ struct TrailerScreen: View {
                 YouTubePlayerView(player) { state in
                     overlay(for: state)
                 }
-                .aspectRatio(16 / 9, contentMode: .fit)
+                .ignoresSafeArea()
+                // As soon as the player is ready it goes straight to full
+                // screen and plays: tapping a trailer or a news video lands on
+                // the full-screen player, not on the boxed iframe.
+                .onReceive(player.statePublisher) { state in
+                    guard state.isReady else { return }
+                    Task {
+                        _ = try? await player.requestWebFullscreen()
+                        try? await player.play()
+                    }
+                }
+                // Leaving full screen closes the screen, so the reader returns
+                // to the page they came from rather than to the intermediate
+                // player.
+                .onReceive(player.webFullScreenStatePublisher) { state in
+                    switch state {
+                    case .inFullscreen, .enteringFullscreen:
+                        wentFullScreen = true
+                    case .exitingFullscreen:
+                        if wentFullScreen { dismiss() }
+                    case .notInFullscreen:
+                        break
+                    @unknown default:
+                        break
+                    }
+                }
             } else {
                 LedgerEmpty(
                     title: "No trailer", symbol: "film",
@@ -2134,42 +2169,43 @@ private struct TitleFriendActivityRow: View {
 
     var body: some View {
         NavigationLink(value: item.friend) {
-            HStack(alignment: .top, spacing: 10) {
-                Art(url: item.friend.avatar, symbol: "person.fill")
-                    .frame(width: 40, height: 40)
-                    .clipShape(.circle)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.friend.name)
-                        .font(.subheadline.weight(.semibold))
-                    let date = displayDate(item.date)
-                    if !date.isEmpty {
-                        Text(date).font(.caption).foregroundStyle(.secondary)
+            HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Art(url: item.friend.avatar, symbol: "person.fill")
+                        .frame(width: 40, height: 40)
+                        .clipShape(.circle)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.friend.name)
+                            .font(.subheadline.weight(.semibold))
+                        let date = displayDate(item.date)
+                        if !date.isEmpty {
+                            Text(date).font(.caption).foregroundStyle(.secondary)
+                        }
+                        FlowLayout {
+                            if let status = item.status {
+                                Text(statusLabel(status))
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Palette.fill, in: .capsule)
+                            }
+                            if let progressLabel {
+                                Text(progressLabel).foregroundStyle(.secondary)
+                            }
+                            if let score = item.score, score > 0 {
+                                Text("\(score)/10")
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("Score \(score) out of 10")
+                            }
+                        }
+                        .font(.caption)
+                        .monospacedDigit()
                     }
-                    FlowLayout {
-                        if let status = item.status {
-                            Text(statusLabel(status))
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Palette.fill, in: .capsule)
-                        }
-                        if let progressLabel {
-                            Text(progressLabel).foregroundStyle(.secondary)
-                        }
-                        if let score = item.score, score > 0 {
-                            Text("\(score)/10")
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("Score \(score) out of 10")
-                        }
-                    }
-                    .font(.caption)
-                    .monospacedDigit()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .padding(.top, 3)
                     .accessibilityHidden(true)
             }
             .padding(12)
@@ -2189,9 +2225,24 @@ struct FlowLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let rows = arrange(subviews, width: bounds.width)
-        for (view, item) in zip(subviews, rows.items) {
-            view.place(at: CGPoint(x: bounds.minX + item.origin.x, y: bounds.minY + item.origin.y),
-                       anchor: .topLeading, proposal: ProposedViewSize(item.size))
+        // Items of one row are centred on the row's height, so a capsule chip
+        // and the plain text beside it share one centre line instead of the
+        // shorter one sitting at the top of the taller one.
+        var rowStart = 0
+        while rowStart < rows.items.count {
+            let top = rows.items[rowStart].origin.y
+            var rowEnd = rowStart
+            while rowEnd < rows.items.count, rows.items[rowEnd].origin.y == top { rowEnd += 1 }
+            let rowHeight = rows.items[rowStart..<rowEnd].map(\.size.height).max() ?? 0
+            for index in rowStart..<rowEnd {
+                let item = rows.items[index]
+                subviews[index].place(
+                    at: CGPoint(
+                        x: bounds.minX + item.origin.x,
+                        y: bounds.minY + item.origin.y + (rowHeight - item.size.height) / 2),
+                    anchor: .topLeading, proposal: ProposedViewSize(item.size))
+            }
+            rowStart = rowEnd
         }
     }
 
