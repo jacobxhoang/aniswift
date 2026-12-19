@@ -3089,8 +3089,6 @@ struct NewsArticleScreen: View {
             switch cover {
             case .photo(let url):
                 PosterScreen(url: url, symbol: "photo", label: "Picture")
-            case .video(let id, let page):
-                TrailerScreen(videoID: id)
             }
         }
         .task { await store.loadNewsBody(item) }
@@ -3164,44 +3162,33 @@ struct NewsArticleScreen: View {
         }
     }
 
-    /// A video the article embeds: YouTube's player in the app's own player,
-    /// which carries the app's referrer — the embed page in a browser answers
-    /// "Error 153" without one. A video the app cannot play opens where every
-    /// other link opens.
+    /// A video the article embeds: a 16:9 card with YouTube's own player in it,
+    /// the same card a title page's trailer draws — one tap plays the video and
+    /// enters the native full-screen player. A video the app cannot play opens
+    /// where every other link opens.
     @ViewBuilder
     private func videoCard(_ url: URL) -> some View {
         if let id = NewsVideo.identifier(in: url) {
-            Button { cover = .video(id: id, page: NewsVideo.watchPage(for: url)) } label: {
-                videoCardLabel(showsWayOut: false)
-            }
-            .buttonStyle(LedgerTileButtonStyle())
-            .accessibilityLabel("Play the video")
-            .accessibilityHint("Plays the video in Aniswift")
+            YouTubeTrailerCard(videoID: id)
         } else {
             Link(destination: url) {
-                videoCardLabel(showsWayOut: true)
+                HStack(spacing: 12) {
+                    Image(systemName: "play.rectangle.fill")
+                        .font(.title2)
+                        .foregroundStyle(.tint)
+                    Text("Watch the video")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(14)
+                .ledgerPanel()
+                .contentShape(Rectangle())
             }
             .buttonStyle(LedgerTileButtonStyle())
         }
-    }
-
-    private func videoCardLabel(showsWayOut: Bool) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "play.rectangle.fill")
-                .font(.title2)
-                .foregroundStyle(.tint)
-            Text("Watch the video")
-                .font(.subheadline.weight(.semibold))
-            Spacer(minLength: 0)
-            if showsWayOut {
-                Image(systemName: "arrow.up.right")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(14)
-        .ledgerPanel()
-        .contentShape(Rectangle())
     }
 
     /// The paragraph's markup read as text, with its links drawn the way the
@@ -3251,17 +3238,14 @@ private struct NewsPicture: View {
     }
 }
 
-/// What the article opens over its page: a picture at full screen, or a video
-/// in the app's own player. Its id tells the two apart, so each tap shows the
-/// cover it asked for once.
+/// What the article opens over its page: a picture at full screen. Its id tells
+/// the pictures apart, so each tap shows the picture it asked for once.
 private enum ArticleCover: Identifiable {
     case photo(URL)
-    case video(id: String, page: URL?)
 
     var id: String {
         switch self {
         case .photo(let url): "photo-\(url.absoluteString)"
-        case .video(let id, _): "video-\(id)"
         }
     }
 }
