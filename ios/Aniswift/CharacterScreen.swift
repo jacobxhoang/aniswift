@@ -194,7 +194,23 @@ struct CharacterScreen: View {
                     LedgerProblem(message: "Character details are unavailable.") { await load(refresh: true) }
                         .padding(.horizontal, LedgerLayout.inset)
                 } else {
-                    ProgressView("Loading character").padding(.horizontal, LedgerLayout.inset)
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .top, spacing: 14) {
+                            SkeletonBlock(height: 196, width: 134, radius: LedgerLayout.posterRadius)
+                            VStack(alignment: .leading, spacing: 6) {
+                                SkeletonBlock(height: 17, width: 120)
+                                SkeletonBlock(height: 15, width: 100)
+                                SkeletonBlock(height: 12, width: 70)
+                                SkeletonBlock(height: 22, width: 44)
+                            }
+                            .padding(.top, 2)
+                            Spacer(minLength: 0)
+                        }
+                        ForEach(0..<3, id: \.self) { _ in SkeletonBlock(height: 14) }
+                    }
+                    .padding(.horizontal, LedgerLayout.inset)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading character")
                 }
             }
             .padding(.vertical, 16)
@@ -409,7 +425,23 @@ struct PersonScreen: View {
                     LedgerProblem(message: "Person details are unavailable.") { await load(refresh: true) }
                         .padding(.horizontal, LedgerLayout.inset)
                 } else {
-                    ProgressView("Loading person").padding(.horizontal, LedgerLayout.inset)
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .top, spacing: 14) {
+                            SkeletonBlock(height: 196, width: 134, radius: LedgerLayout.posterRadius)
+                            VStack(alignment: .leading, spacing: 8) {
+                                SkeletonBlock(height: 15, width: 110)
+                                SkeletonBlock(height: 12, width: 80)
+                                SkeletonBlock(height: 14, width: 100)
+                                SkeletonBlock(height: 14, width: 90)
+                            }
+                            .padding(.top, 2)
+                            Spacer(minLength: 0)
+                        }
+                        ForEach(0..<3, id: \.self) { _ in SkeletonBlock(height: 14) }
+                    }
+                    .padding(.horizontal, LedgerLayout.inset)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading person")
                 }
             }
             .padding(.vertical, 16)

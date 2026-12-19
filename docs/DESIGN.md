@@ -38,6 +38,7 @@ each of its own, and for a container's fill the system's own layered-content col
 | `hairline` | white 34% | black 42% | poster rims, capsules, dividers | about 3:1 / 3:1 either way |
 | `border` | white 46% | black 56% | an active or selected control | about 4.5:1 / 4.5:1 either way |
 | `fill` | white 12% | black 8% | behind a chip that is on | carries no boundary |
+| `skeleton` | white 22% | black 13% | a loading block's fill, on the canvas and on a card | decorative |
 | `airingBehind` | amber | amber, darkened | an aired episode is still unwatched | text-safe in both |
 | `airingCaughtUp` | green | green, darkened | every aired episode is watched | text-safe in both |
 | `progress` | green | green, darkened | the swipe that adds an episode or a chapter | fill only |
@@ -137,8 +138,10 @@ line beside the clock.
 - Haptics: `.sensoryFeedback` on a control whose state changed, and the root's `.sensoryFeedback(.success/.error)`
   driven by `Store.succeeded()` and `Store.failed()` when a save lands or a request fails — no view reaches for a
   UIKit generator of its own.
-- A first load paints the page's shape: `SkeletonBlock` placeholders stand in for a title page, the lists,
-  Discover, the Feed and the Profile's two cards, and a spinner is kept for a page that already has its rows.
+- Every load paints the page's shape: `SkeletonBlock` placeholders stand in for a title page, the lists,
+  Discover, the Feed, the Profile's two cards, a studio's, a magazine's, a character's and a person's page, a
+  catalogue, a stack, an AniList list and the next page of any list — a spinner stays only inside the toolbar's
+  Refresh and the sign-in button while they run.
 - A switch is the platform's own: its track keeps the system green whatever the accent is, because the accent
   colours the app's controls and a white track under a white knob reads as a blank capsule.
 - A page that reads itself again shows the system's own pull-to-refresh spinner; a list's first load draws

@@ -152,7 +152,26 @@ struct TitleScreen: View {
             interestStacks
         } else if loadingStacks {
             block("Interest stacks") {
-                ProgressView("Loading interest stacks")
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(0..<2, id: \.self) { _ in
+                        VStack(alignment: .leading, spacing: 6) {
+                            SkeletonBlock(height: 16, width: 190)
+                            SkeletonBlock(height: 12)
+                            SkeletonBlock(height: 12, width: 220)
+                            SkeletonBlock(height: 12, width: 150)
+                            HStack(spacing: 6) {
+                                SkeletonBlock(height: 12, width: 44)
+                                SkeletonBlock(height: 18, width: 48, radius: 9)
+                                SkeletonBlock(height: 18, width: 56, radius: 9)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .ledgerPanel()
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Loading interest stacks")
             }
         } else {
             block("Interest stacks") {
@@ -567,7 +586,11 @@ struct TitleScreen: View {
     private var actions: some View {
         Group {
             if store.checking {
-                ProgressView("Checking session")
+                HStack {
+                    SkeletonBlock(height: 44, width: 220, radius: 22)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Checking session")
             } else if store.account == nil {
                 SignInButton()
             } else {
@@ -1455,7 +1478,7 @@ private struct TitleSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: LedgerLayout.sectionGap) {
             VStack(spacing: 12) {
-                SkeletonBlock(height: 208, width: 144, radius: 10)
+                SkeletonBlock(height: 144 / LedgerLayout.posterRatio, width: 144, radius: 10)
                 SkeletonBlock(height: 22, width: 240)
                 SkeletonBlock(height: 14, width: 150)
                 HStack(spacing: 6) {
@@ -1476,7 +1499,10 @@ private struct TitleSkeleton: View {
             VStack(alignment: .leading, spacing: 10) {
                 SkeletonBlock(height: 16, width: 90)
                 HStack(alignment: .top, spacing: 10) {
-                    ForEach(0..<4, id: \.self) { _ in SkeletonBlock(height: 150, radius: 8) }
+                    ForEach(0..<4, id: \.self) { _ in
+                        SkeletonBlock(
+                            height: LedgerLayout.detailPosterWidth / LedgerLayout.posterRatio, radius: 8)
+                    }
                 }
             }
         }
@@ -1600,7 +1626,11 @@ struct StackScreen: View {
                         }
                     }
                 } else if loading {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 12)
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(0..<4, id: \.self) { _ in SkeletonBlock(height: 14) }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading stack")
                 } else if let failure {
                     VStack(alignment: .leading, spacing: 10) {
                         LedgerProblem(message: failure) { await load() }
@@ -2332,7 +2362,13 @@ struct ListEditor: View {
             if let error, !loading {
                 LedgerProblem(message: error) { await prepare() }
             } else {
-                ProgressView("Loading list entry")
+                VStack(alignment: .leading, spacing: 12) {
+                    SkeletonBlock(height: 16, width: 140)
+                    SkeletonBlock(height: 44, radius: 8)
+                    SkeletonBlock(height: 44, radius: 8)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Loading list entry")
             }
         }
         .padding(LedgerLayout.inset)

@@ -435,7 +435,10 @@ private struct LockScreen: View {
 }
 
 /// A quiet placeholder block for content that has not arrived yet, so a screen
-/// can be drawn once instead of assembling itself in front of the reader.
+/// can be drawn once instead of assembling itself in front of the reader. Its
+/// fill is the skeleton's own token, which reads on the canvas and on a card
+/// alike, and it breathes between 70% and its full strength, at rest under
+/// Reduce Motion.
 struct SkeletonBlock: View {
     var height: CGFloat = 14
     var width: CGFloat?
@@ -445,11 +448,34 @@ struct SkeletonBlock: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(Palette.fill.opacity(pulse ? 1 : 0.55))
+            .fill(Palette.skeleton.opacity(pulse ? 1 : 0.7))
             .frame(width: width, height: height)
             .animation(reduceMotion ? nil : .easeInOut(duration: 1).repeatForever(autoreverses: true), value: pulse)
             .onAppear { pulse = true }
             .accessibilityHidden(true)
+    }
+}
+
+/// The row a page draws while it reads its next page: the same blocks the
+/// first-load skeletons draw, in one row, so a next page paints a shape instead
+/// of a spinner.
+struct SkeletonLoadRow: View {
+    let label: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            SkeletonBlock(height: 116, width: 80, radius: LedgerLayout.rowRadius)
+            VStack(alignment: .leading, spacing: 5) {
+                SkeletonBlock(height: 17, width: 190)
+                SkeletonBlock(height: 14, width: 100)
+                SkeletonBlock(height: 13, width: 56)
+            }
+            .padding(.top, 4)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 }
 
@@ -544,6 +570,11 @@ enum Palette {
     /// The fill behind a chip or a status pill. A fill carries no boundary, so
     /// it stays softer than a hairline.
     static let fill = adaptive(UIColor(white: 0, alpha: 0.08), UIColor(white: 1, alpha: 0.12))
+    /// The fill of a loading block. A skeleton sits on a card as often as on
+    /// the canvas itself, so its value clears the card's fill as well: 22% white
+    /// on the black reads on a card's grey, 13% black on the white reads on a
+    /// card's white.
+    static let skeleton = adaptive(UIColor(white: 0, alpha: 0.13), UIColor(white: 1, alpha: 0.22))
     /// The two states of an airing row: amber while an episode that already
     /// aired is unwatched, green once the reader has caught up with the run.
     /// Both are text, so each value clears 4.5:1 on its canvas.
@@ -1383,7 +1414,13 @@ struct AccountScreen: View {
                     // says what will appear here and the way in.
                     VStack(alignment: .leading, spacing: 14) {
                         if store.checking {
-                            ProgressView("Checking session")
+                            VStack(alignment: .leading, spacing: 12) {
+                                SkeletonBlock(height: 14, width: 220)
+                                SkeletonBlock(height: 14, width: 180)
+                                SkeletonBlock(height: 44, width: 240, radius: 22)
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Checking session")
                         } else {
                             Text("Your statistics, favorites and friends appear here once MyAnimeList is connected.")
                                 .font(.subheadline)
@@ -1753,7 +1790,21 @@ struct FriendProfileScreen: View {
                 }
             } else if !updatesUnavailable {
                 if updates == nil {
-                    ProgressView("Loading recent updates")
+                    VStack(spacing: 10) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            HStack(spacing: 12) {
+                                SkeletonBlock(height: 56, width: 40, radius: LedgerLayout.rowRadius)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    SkeletonBlock(height: 16, width: 170)
+                                    SkeletonBlock(height: 12, width: 150)
+                                    SkeletonBlock(height: 12, width: 96)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading recent updates")
                 } else {
                     Text("No public list updates.").foregroundStyle(.secondary)
                 }
@@ -1848,8 +1899,7 @@ private struct FriendMediaListScreen: View {
                     .listRowBackground(Color.clear)
             } else if nextPage != nil {
                 VStack(spacing: 6) {
-                    ProgressView()
-                        .accessibilityLabel("Loading \(kind.rawValue) list")
+                    SkeletonLoadRow(label: "Loading \(kind.rawValue) list")
                     if let listTotal, entries.count < listTotal {
                         Text("\(entries.count) of \(listTotal) titles")
                             .font(.caption)

@@ -276,7 +276,10 @@ struct ListsScreen: View {
                     .listRowBackground(Color.clear)
             }
             if store.checking {
-                ProgressView("Checking session").listRowBackground(Color.clear)
+                ListSkeleton(kind: kind)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
             } else if store.account == nil {
                 // Signed out, the tab is still a page with a subject: one panel
                 // that says what will appear here and the two ways in, the way
@@ -1209,7 +1212,7 @@ struct DiscoverScreen: View {
                         }
                     }
                     if loading {
-                        ProgressView("Loading Discover").frame(maxWidth: .infinity)
+                        DiscoverSkeleton()
                     } else if shelves.values.allSatisfy(\.isEmpty) {
                         LedgerEmpty(
                             title: "Catalog unavailable", symbol: "safari",
@@ -1432,7 +1435,7 @@ struct CompanyScreen: View {
                             if !loadingTitles { await loadTitles() }
                         }
                     } else if loadingTitles || !loadedTitles {
-                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+                        CoverGridSkeleton(label: "Loading titles")
                     } else if titles.isEmpty {
                         LedgerEmpty(
                             title: "No titles", symbol: "book",
@@ -1445,7 +1448,7 @@ struct CompanyScreen: View {
                     }
                     .padding(.horizontal, LedgerLayout.inset)
                 } else {
-                    ProgressView("Loading company").padding(.horizontal, LedgerLayout.inset)
+                    DetailSkeleton(label: "Loading company").padding(.horizontal, LedgerLayout.inset)
                 }
             }
             .padding(.vertical, 16)
@@ -1654,7 +1657,7 @@ struct MagazineScreen: View {
                             if !loadingTitles { await loadTitles() }
                         }
                     } else if loadingTitles || !loadedTitles {
-                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+                        CoverGridSkeleton(label: "Loading manga")
                     } else if titles.isEmpty {
                         LedgerEmpty(
                             title: "No manga", symbol: "book",
@@ -1667,7 +1670,7 @@ struct MagazineScreen: View {
                     }
                     .padding(.horizontal, LedgerLayout.inset)
                 } else {
-                    ProgressView("Loading magazine").padding(.horizontal, LedgerLayout.inset)
+                    DetailSkeleton(label: "Loading magazine").padding(.horizontal, LedgerLayout.inset)
                 }
             }
             .padding(.vertical, 16)
@@ -1793,7 +1796,7 @@ struct MagazinesScreen: View {
                         if !loading { await load() }
                     }
                 } else if !loaded || loading {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+                    TextRowsSkeleton(label: "Loading magazines")
                 } else if magazines.isEmpty {
                     LedgerEmpty(
                         title: "No magazines", symbol: "book.closed",
@@ -1906,7 +1909,7 @@ struct CompaniesScreen: View {
                         if !loading { await load() }
                     }
                 } else if !loaded || loading {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+                    TextRowsSkeleton(label: "Loading companies")
                 } else if companies.isEmpty {
                     LedgerEmpty(
                         title: "No companies", symbol: "building.2",
@@ -2001,7 +2004,7 @@ private struct FeedLoadMore: View {
         // The row sits below the current page's rows, so `onAppear` is the
         // moment the reader scrolls to it. One request per page counter, even
         // if a layout pass shows the row more than once.
-        ProgressView("Loading friend activity")
+        FeedSkeleton(rows: 1)
             .frame(maxWidth: .infinity, minHeight: 44)
             .opacity(store.hasMoreFriendActivity ? 1 : 0)
             .onAppear {
@@ -2027,7 +2030,7 @@ struct NextPageIndicator: View {
             if finished {
                 EmptyView()
             } else {
-                ProgressView().accessibilityLabel(label)
+                SkeletonLoadRow(label: label)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
         }
@@ -2168,7 +2171,7 @@ struct PosterResults: View {
                         if !loading { await load() }
                     }
                 } else if loading {
-                    ProgressView().accessibilityLabel("Loading \(name)")
+                    PosterRowsSkeleton(rows: 3, label: "Loading \(name)")
                 } else if titles.isEmpty {
                     LedgerEmpty(
                         title: "No titles found", symbol: "magnifyingglass",
@@ -2345,7 +2348,7 @@ struct CatalogBrowser: View {
                         if !loading { await load(reset: false) }
                     }
                 } else if loading {
-                    ProgressView().frame(maxWidth: .infinity)
+                    PosterRowsSkeleton(rows: 3, label: "Loading titles")
                 } else if titles.isEmpty {
                     LedgerEmpty(
                         title: "No matching titles", symbol: "magnifyingglass",
@@ -2540,7 +2543,7 @@ struct FriendsScreen: View {
     @ViewBuilder
     private var friendsContent: some View {
         if store.checking {
-            ProgressView("Checking session").padding(rowInsets)
+            FeedSkeleton().padding(rowInsets)
         } else if store.account == nil {
             // Signed out, the Feed explains itself in the same panel as
             // the lists and the Profile, with the way in: it was the one
@@ -2897,11 +2900,39 @@ private enum FeedSection: String, CaseIterable, Identifiable {
     }
 }
 
+/// A news article before its body answers: the tag, a two-line title and the
+/// meta over the rule, then a paragraph and the frame one of its pictures
+/// fills — the header and the body the article itself draws.
+private struct ArticleSkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonBlock(height: 11, width: 60)
+                SkeletonBlock(height: 26, width: 280)
+                SkeletonBlock(height: 26, width: 200)
+                SkeletonBlock(height: 12, width: 150)
+            }
+            Divider().overlay(Palette.hairline)
+            VStack(alignment: .leading, spacing: 10) {
+                SkeletonBlock(height: 15)
+                SkeletonBlock(height: 15)
+                SkeletonBlock(height: 15, width: 240)
+            }
+            SkeletonBlock(height: 196, radius: LedgerLayout.panelRadius)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading article")
+    }
+}
+
 /// News rows before the first page of MyAnimeList's news answers.
 private struct NewsSkeleton: View {
+    var rows = 4
+
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(0..<4, id: \.self) { index in
+            ForEach(0..<rows, id: \.self) { index in
                 if index > 0 { Divider().overlay(Palette.hairline) }
                 HStack(alignment: .top, spacing: 12) {
                     SkeletonBlock(height: 64, width: 64, radius: 7)
@@ -2931,7 +2962,7 @@ private struct NewsLoadMore: View {
     @State private var requested: Int?
 
     var body: some View {
-        ProgressView("Loading news")
+        NewsSkeleton(rows: 1)
             .frame(maxWidth: .infinity, minHeight: 44)
             .opacity(store.newsMore ? 1 : 0)
             .onAppear {
@@ -3084,15 +3115,7 @@ struct NewsArticleScreen: View {
         } else if let message = store.newsBodyMessages[item.id] {
             LedgerProblem(message: message) { await store.loadNewsBody(item) }
         } else {
-            VStack(spacing: 10) {
-                SkeletonBlock(height: 14, width: 320)
-                SkeletonBlock(height: 14, width: 300)
-                SkeletonBlock(height: 14, width: 260)
-                SkeletonBlock(height: 180, width: 300, radius: 12)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Loading article")
+            ArticleSkeleton()
         }
     }
 
@@ -3226,8 +3249,9 @@ private struct NewsLinkScreen: View {
                     LedgerProblem(message: message) { await load() }
                         .padding(LedgerLayout.inset)
                 } else {
-                    ProgressView("Loading title")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    DetailSkeleton(label: "Loading title")
+                        .padding(LedgerLayout.inset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .background(Palette.background.ignoresSafeArea())
                 }
             case .character(let id, let name):
@@ -3406,21 +3430,22 @@ private struct ListSkeleton: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                SkeletonBlock(height: 14, width: 120)
-                Spacer(minLength: 0)
+            HStack(spacing: 12) {
+                SkeletonBlock(height: 15, width: 90)
+                Spacer(minLength: 8)
+                SkeletonBlock(height: 14, width: 28)
+                SkeletonBlock(height: 12, width: 10, radius: 3)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 10)
+            .padding(.horizontal, LedgerLayout.inset)
+            .frame(minHeight: 44)
             ForEach(0..<7, id: \.self) { index in
                 if index > 0 { Divider().padding(.leading, 96) }
-                HStack(alignment: .top, spacing: 10) {
-                    SkeletonBlock(height: 116, width: 80, radius: 7)
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkeletonBlock(height: 14, width: 200)
-                        SkeletonBlock(height: 12, width: 110)
-                        SkeletonBlock(height: 12, width: 64)
+                HStack(alignment: .top, spacing: 8) {
+                    SkeletonBlock(height: 116, width: 80, radius: LedgerLayout.rowRadius)
+                    VStack(alignment: .leading, spacing: 5) {
+                        SkeletonBlock(height: 17, width: 200)
+                        SkeletonBlock(height: 14, width: 100)
+                        SkeletonBlock(height: 13, width: 56)
                     }
                     .padding(.top, 4)
                     Spacer(minLength: 0)
@@ -3434,7 +3459,9 @@ private struct ListSkeleton: View {
     }
 }
 
-/// The Discover page before its first shelf batch answers.
+/// The Discover page before its first shelf batch answers: a heading for each
+/// shelf and the posters a shelf shows across the width — three whole and the
+/// next one peeking in at the edge, clipped as the shelf itself clips it.
 private struct DiscoverSkeleton: View {
     private var posterWidth: CGFloat { LedgerLayout.detailPosterWidth }
 
@@ -3443,13 +3470,13 @@ private struct DiscoverSkeleton: View {
             ForEach(0..<4, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        SkeletonBlock(height: 16, width: 170)
+                        SkeletonBlock(height: 14, width: 150)
                         Spacer(minLength: 0)
-                        SkeletonBlock(height: 16, width: 16, radius: 4)
+                        SkeletonBlock(height: 14, width: 70)
                     }
-                    .frame(height: 36)
+                    .frame(height: 44)
                     HStack(alignment: .top, spacing: 8) {
-                        ForEach(0..<3, id: \.self) { _ in
+                        ForEach(0..<4, id: \.self) { _ in
                             VStack(alignment: .leading, spacing: 6) {
                                 SkeletonBlock(
                                     height: posterWidth / LedgerLayout.posterRatio, width: posterWidth,
@@ -3459,8 +3486,9 @@ private struct DiscoverSkeleton: View {
                             }
                             .frame(width: posterWidth)
                         }
-                        Spacer(minLength: 0)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .clipped()
                 }
             }
         }
@@ -3472,25 +3500,134 @@ private struct DiscoverSkeleton: View {
 
 /// Feed rows before the first batch of friend activity answers.
 private struct FeedSkeleton: View {
+    var rows = 4
+
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(0..<4, id: \.self) { index in
+            ForEach(0..<rows, id: \.self) { index in
                 if index > 0 { Divider().overlay(Palette.hairline) }
                 HStack(alignment: .top, spacing: 10) {
-                    SkeletonBlock(height: 46, width: 46, radius: 7)
-                    VStack(alignment: .leading, spacing: 7) {
-                        SkeletonBlock(height: 12, width: 110)
+                    SkeletonBlock(height: 46, width: 46, radius: LedgerLayout.rowRadius)
+                    VStack(alignment: .leading, spacing: 5) {
+                        SkeletonBlock(height: 16, width: 110)
                         SkeletonBlock(height: 14, width: 190)
                         SkeletonBlock(height: 12, width: 90)
                     }
                     .padding(.top, 3)
                     Spacer(minLength: 0)
-                    SkeletonBlock(height: 68, width: 48, radius: 5)
+                    SkeletonBlock(height: 68, width: 48, radius: LedgerLayout.rowRadius)
                 }
                 .padding(.vertical, 10)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Loading friend activity")
+    }
+}
+
+/// Search cards before a search answers, each the panel `SearchResultCard`
+/// draws: a 96-point poster beside its name, facts, summary and chips.
+private struct PosterRowsSkeleton: View {
+    var rows = 3
+    let label: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(0..<rows, id: \.self) { _ in
+                HStack(alignment: .top, spacing: 12) {
+                    SkeletonBlock(
+                        height: 96 / LedgerLayout.posterRatio, width: 96, radius: LedgerLayout.posterRadius)
+                    VStack(alignment: .leading, spacing: 6) {
+                        SkeletonBlock(height: 17, width: 180)
+                        SkeletonBlock(height: 12, width: 130)
+                        SkeletonBlock(height: 14, width: 220)
+                        SkeletonBlock(height: 14, width: 200)
+                        HStack(spacing: 6) {
+                            SkeletonBlock(height: 22, width: 56, radius: 11)
+                            SkeletonBlock(height: 22, width: 48, radius: 11)
+                            SkeletonBlock(height: 22, width: 60, radius: 11)
+                        }
+                    }
+                    .padding(.top, 2)
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .ledgerFlatPanel()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Plain rows before a catalogue answers, each the one line and its count the
+/// magazines and companies rows draw.
+private struct TextRowsSkeleton: View {
+    var rows = 6
+    let label: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(0..<rows, id: \.self) { index in
+                if index > 0 {
+                    Divider().overlay(Palette.hairline).padding(.horizontal, LedgerLayout.inset)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    SkeletonBlock(height: 17, width: 170)
+                    Spacer(minLength: 8)
+                    SkeletonBlock(height: 14, width: 34)
+                }
+                .padding(.horizontal, LedgerLayout.inset)
+                .padding(.vertical, 12)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+    }
+}
+
+/// The grid of cover tiles before a studio's or a magazine's titles answer:
+/// the adaptive columns `LazyVGrid` lays out, each cell a poster with the two
+/// caption lines a cover tile draws under it.
+private struct CoverGridSkeleton: View {
+    let label: String
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 16) {
+            ForEach(0..<6, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 6) {
+                    SkeletonBlock(height: 108 / LedgerLayout.posterRatio, radius: LedgerLayout.posterRadius)
+                    SkeletonBlock(height: 14, width: 90)
+                    SkeletonBlock(height: 14, width: 60)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+    }
+}
+
+/// A studio's or a magazine's page before its payload lands: the 104-point
+/// header block and the grid of titles below it.
+private struct DetailSkeleton: View {
+    let label: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 14) {
+                SkeletonBlock(height: 104, width: 104, radius: LedgerLayout.posterRadius)
+                VStack(alignment: .leading, spacing: 6) {
+                    SkeletonBlock(height: 24, width: 180)
+                    SkeletonBlock(height: 15, width: 120)
+                    SkeletonBlock(height: 12, width: 90)
+                    SkeletonBlock(height: 13, width: 150)
+                }
+                .padding(.top, 2)
+                Spacer(minLength: 0)
+            }
+            CoverGridSkeleton(label: label)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 }

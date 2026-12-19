@@ -853,7 +853,6 @@ private struct CacheRow: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
-                if clearing { ProgressView() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -1130,7 +1129,31 @@ struct AniListListsScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: LedgerLayout.sectionGap) {
                 if client.loading, client.entries.isEmpty {
-                    ProgressView("Loading AniList lists").padding(.horizontal, LedgerLayout.inset)
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 12) {
+                            SkeletonBlock(height: 15, width: 70)
+                            Spacer(minLength: 8)
+                            SkeletonBlock(height: 14, width: 22)
+                        }
+                        .padding(.vertical, 8)
+                        ForEach(0..<5, id: \.self) { index in
+                            if index > 0 { Divider().overlay(Palette.hairline) }
+                            HStack(alignment: .top, spacing: 10) {
+                                SkeletonBlock(
+                                    height: thumbnailWidth * 1.4, width: thumbnailWidth,
+                                    radius: LedgerLayout.rowRadius)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    SkeletonBlock(height: 15, width: 180)
+                                    SkeletonBlock(height: 12, width: 110)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 5)
+                        }
+                    }
+                    .padding(.horizontal, LedgerLayout.inset)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading AniList lists")
                 } else if client.entries.isEmpty, let message = client.message {
                     LedgerProblem(message: message) {
                         await client.sync(refresh: true)
