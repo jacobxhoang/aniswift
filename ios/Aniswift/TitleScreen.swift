@@ -1,7 +1,6 @@
 import Combine
 import Kingfisher
 import SwiftUI
-import WebKit
 import YouTubePlayerKit
 
 /// One number in a title's header: a label over its value. A statistic the
@@ -362,9 +361,9 @@ struct TitleScreen: View {
                 url: current.image ?? title.image,
                 symbol: title.kind == .anime ? "film" : "book")
         }
-        // The trailer plays here rather than in a browser: YouTube offers no
-        // stream an AVPlayer can open, so the sheet is its embed page in a web
-        // view, which still plays in the app.
+        // A title page whose trailer card cannot play in place still opens the
+        // full-screen player; the card itself plays inline on a device running
+        // iOS 26 and newer, where web views allow it.
         .fullScreenCover(isPresented: $showingTrailer) {
             TrailerScreen(videoID: trailerVideoID ?? "", pageURL: trailerURL)
         }
@@ -915,14 +914,26 @@ struct TitleScreen: View {
     private var trailerCard: some View {
         block("Trailer") {
             if let videoID = trailerVideoID {
-                Button {
-                    showingTrailer = true
-                } label: {
-                    trailerPoster
+                // A title's trailer is played the way Hako plays it: YouTube's
+                // player in a 16:9 card right on the page, started by the tap
+                // on that card, and its full-screen button at the card's corner
+                // opens the native player. With no embeddable player in the
+                // card, the card still opens the trailer in the screen
+                // `TrailerScreen` draws.
+                if trailerCardIsPlayable {
+                    YouTubeTrailerCard(
+                        videoID: videoID,
+                        pageURL: trailerURL ?? trailerWatchPage(videoID))
+                } else {
+                    Button {
+                        showingTrailer = true
+                    } label: {
+                        trailerPoster
+                    }
+                    .buttonStyle(LedgerTileButtonStyle())
+                    .accessibilityLabel("Play trailer")
+                    .accessibilityHint("Plays the trailer in the app")
                 }
-                .buttonStyle(LedgerTileButtonStyle())
-                .accessibilityLabel("Play trailer")
-                .accessibilityHint("Plays the trailer in the app")
             } else if let url = trailerURL {
                 // A trailer that is not YouTube has no video the app can play,
                 // so it opens where it lives.
@@ -931,6 +942,18 @@ struct TitleScreen: View {
                     .accessibilityHint("Opens the trailer in a browser")
             }
         }
+    }
+
+    /// Whether the page's trailer plays in its own 16:9 card: a YouTube video
+    /// the iFrame player can embed. A title whose page hides the trailer does
+    /// not build a player for it at all.
+    private var trailerCardIsPlayable: Bool {
+        trailerVideoID != nil && showsTrailer
+    }
+
+    /// The page YouTube plays the trailer on, for the link out of the card.
+    private func trailerWatchPage(_ videoID: String) -> URL? {
+        URL(string: "https://www.youtube.com/watch?v=\(videoID)")
     }
 
     private var trailerPoster: some View {
@@ -1369,6 +1392,97 @@ struct PosterScreen: View {
         VStack(spacing: 12) {
             placeholder
             Button("Retry") { attempt += 1 }.ledgerGlassButton()
+        }
+    }
+}
+
+/// A trailer card on a title page: YouTube's own player in a 16:9 card, drawn
+/// the way Hako draws a trailer — the player fills the card with its thumbnail
+/// and play button, one tap starts playback in the card, and the card's
+/// full-screen button opens the native full-screen player. Leaving full screen
+/// returns to the card, which keeps its place on the page.
+struct YouTubeTrailerCard: View {
+    let videoID: String
+    let pageURL: URL?
+    /// The player is built once per card: the web view and its session are not
+    /// rebuilt on every body pass, and the card holds whichever video it was
+    /// first given.
+    @State private var player: YouTubePlayer
+
+    init(videoID: String, pageURL: URL?) {
+        self.videoID = videoID
+        self.pageURL = pageURL
+        let configuration = YouTubePlayer.Configuration(
+            fullscreenMode: .system,
+            allowsInlineMediaPlayback: true,
+            allowsPictureInPictureMediaPlayback: true)
+        _player = State(
+            initialValue: YouTubePlayer(
+                source: .video(id: videoID), parameters: .init(), configuration: configuration))
+    }
+
+    var body: some View {
+        ZStack {
+            if let pageURL {
+                YouTubePlayerView(player) { state in
+                    overlay(for: state)
+                }
+            }
+        }
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .clipShape(.rect(cornerRadius: LedgerLayout.panelRadius))
+        .overlay(alignment: .topTrailing) {
+            if let pageURL {
+                Link(destination: pageURL) {
+                    Label("YouTube", systemImage: "arrow.up.right")
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .ledgerGlassButton()
+                .accessibilityLabel("Watch the trailer on YouTube")
+                .padding(8)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// What sits over the player while it loads or after it fails, the way
+    /// Hako draws the kit's states: a spinner on the card while idle, nothing
+    /// once it is ready, and a reload control with a line naming the failure
+    /// for every error but a video its owner keeps off embeds — that one is
+    /// left to YouTube's own message inside the player.
+    @ViewBuilder
+    private func overlay(for state: YouTubePlayer.State) -> some View {
+        switch state {
+        case .idle:
+            ZStack {
+                Rectangle().fill(Color.black)
+                ProgressView().tint(.white)
+            }
+        case .ready, .error(.embeddedVideoPlayingNotAllowed):
+            EmptyView()
+        case .error:
+            ZStack {
+                Rectangle().fill(Color.black)
+                VStack(spacing: 10) {
+                    Button {
+                        Task { try? await player.reload() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .ledgerGlassCircle()
+                    .accessibilityLabel("Reload the trailer")
+                    Text("Could not load the trailer.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }
